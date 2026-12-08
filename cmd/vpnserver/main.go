@@ -27,6 +27,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "socks" {
+		os.Exit(socksCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "clients" {
 		os.Exit(clientsCommand(os.Args[2:]))
 	}
@@ -47,12 +50,22 @@ func main() {
 		return
 	}
 	cfgPath := flag.String("config", config.DefaultServerConfig(), "файл конфигурации")
+	socksDir := flag.String("socks-dir", "", "каталог с конфигурацией SOCKS5")
 	check := flag.Bool("check", false, "только проверить конфигурацию и выйти")
 	flag.Parse()
 
 	cfg, err := config.LoadServer(*cfgPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "vpnserver:", err)
+		os.Exit(2)
+	}
+	socks, err := loadSocks(*socksDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "vpnserver: SOCKS5:", err)
+		os.Exit(2)
+	}
+	if socks.upstream != nil && len(cfg.TunnelAllow) != 0 {
+		fmt.Fprintln(os.Stderr, "vpnserver: tunnel_allow несовместим с выходом через SOCKS5")
 		os.Exit(2)
 	}
 	if *check {
@@ -62,7 +75,7 @@ func main() {
 	log := logx.New(cfg.LogLevel)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg, log); err != nil && !errors.Is(err, context.Canceled) {
+	if err := run(ctx, cfg, log, socks); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("сервер остановлен с ошибкой", "err", err)
 		os.Exit(1)
 	}

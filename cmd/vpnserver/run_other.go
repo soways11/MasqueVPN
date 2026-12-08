@@ -10,6 +10,6 @@ import (
 	"github.com/soways11/masquevpn/internal/netsetup"
 )
 
-func run(ctx context.Context, cfg *config.Server, log *slog.Logger) error {
+func run(ctx context.Context, cfg *config.Server, log *slog.Logger, socks socksOptions) error {
 	return netsetup.ErrUnsupported
 }

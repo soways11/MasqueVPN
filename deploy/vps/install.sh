@@ -21,6 +21,9 @@
 #
 #       Без --ports новая установка берёт стандартный набор (занятые порты
 #       из него пропускаются), а обновление оставляет порты как были.
+#   --socks-port 1080       TCP-порт SOCKS5 (при первой установке)
+#   --upstream-socks ФАЙЛ   конфиг выхода с другого сервера (или "-" для stdin)
+#   --direct-egress         убрать ранее настроенный выход через SOCKS5
 #
 # Скрипт ничего не делает молча и до первого изменения проверяет то, на чём
 # установка обычно и спотыкается: права, архитектуру, занятые порты и A-запись
@@ -34,6 +37,9 @@ CERT=""
 KEY=""
 COVER=""
 PORTS_ARG=""
+SOCKS_PORT=""
+UPSTREAM_FILE=""
+EGRESS=keep
 DEFAULT_PORTS="443 8443 2053 2083 2087 2096"
 
 while [ $# -gt 0 ]; do
@@ -41,6 +47,13 @@ while [ $# -gt 0 ]; do
         --production) MODE="--production" ;;
         --cover) COVER="${2:-}"; shift ;;
         --ports) PORTS_ARG="${2:-}"; [ -n "$PORTS_ARG" ] || { echo "--ports: нужен список или default" >&2; exit 2; }; shift ;;
+        --socks-port) SOCKS_PORT="${2:-}"; [ -n "$SOCKS_PORT" ] || { echo "--socks-port: нужен TCP-порт" >&2; exit 2; }; shift ;;
+        --upstream-socks)
+            [ "$EGRESS" = keep ] && [ -n "${2:-}" ] || { echo "--upstream-socks: нужен файл; укажите один режим выхода" >&2; exit 2; }
+            UPSTREAM_FILE="$2"; EGRESS=proxy; shift ;;
+        --direct-egress)
+            [ "$EGRESS" = keep ] || { echo "укажите один режим выхода" >&2; exit 2; }
+            EGRESS=direct ;;
         --cert) CERT="${2:-}"; shift ;;
         --key)  KEY="${2:-}";  shift ;;
         -*) echo "неизвестный ключ: $1" >&2; exit 2 ;;
@@ -175,6 +188,63 @@ else
     [ "$OWN_CERT" = "no" ] && say "TCP/443 свободен — возьму его для сертификата и обычного HTTPS"
 fi
 
+# ---------- SOCKS5 ----------
+SOCKS_DIR=/etc/masquevpn/socks
+EXISTING_SOCKS="$SOCKS_DIR"
+if [ ! -e /etc/masquevpn ] && [ -d /etc/govpn/socks ]; then
+    EXISTING_SOCKS=/etc/govpn/socks
+fi
+if [ -f "$EXISTING_SOCKS/server.json" ]; then
+    saved_port=$("$here/$BIN" socks port -dir "$EXISTING_SOCKS") || die "не удалось прочитать порт SOCKS5"
+    [ -z "$SOCKS_PORT" ] || [ "$SOCKS_PORT" = "$saved_port" ] ||
+        die "существующий SOCKS5 использует TCP/$saved_port"
+    SOCKS_PORT="$saved_port"
+fi
+SOCKS_PORT=${SOCKS_PORT:-1080}
+case "$SOCKS_PORT" in 0*|*[!0-9]*) die "--socks-port: нужен номер от 1 до 65535" ;; esac
+[ "$SOCKS_PORT" -le 65535 ] || die "--socks-port: нужен номер от 1 до 65535"
+[ "$SOCKS_PORT" != 443 ] || die "TCP/443 зарезервирован для HTTPS"
+socks_owner=$(tcp_owner "$SOCKS_PORT")
+if [ -n "$socks_owner" ] && { [ "$socks_owner" != vpnserver ] || [ ! -f "$EXISTING_SOCKS/server.json" ]; }; then
+    die "TCP/$SOCKS_PORT занят ($socks_owner). Укажите свободный --socks-port"
+fi
+
+if [ "$EGRESS" = keep ] && [ "${MASQUEVPN_YES:-${GOVPN_YES:-}}" != 1 ] && [ -t 0 ]; then
+    printf "Использовать SOCKS5 другого MasqueVPN-сервера для выхода в интернет? [y/N] "
+    read -r answer
+    case "$answer" in
+        y|Y|yes|да) EGRESS=proxy ;;
+    esac
+fi
+if [ "$EGRESS" = proxy ]; then
+    socks_stage=$(mktemp -d)
+    trap 'rm -rf "$socks_stage"' EXIT
+    if [ -n "$UPSTREAM_FILE" ]; then
+        "$here/$BIN" socks import -dir "$socks_stage" -file "$UPSTREAM_FILE" ||
+            die "не удалось прочитать конфиг выходного SOCKS5"
+    else
+        printf "Вставьте строку из client.json второго сервера (ввод скрыт): "
+        (
+            tty_settings=$(stty -g)
+            trap 'stty "$tty_settings"' EXIT
+            trap 'exit 1' HUP INT TERM
+            stty -echo
+            IFS= read -r profile
+            printf '%s\n' "$profile"
+        ) > "$socks_stage/pasted"
+        printf '\n'
+        "$here/$BIN" socks import -dir "$socks_stage" -file "$socks_stage/pasted" ||
+            die "не удалось прочитать конфиг выходного SOCKS5"
+    fi
+    "$here/$BIN" socks import -dir "$EXISTING_SOCKS" -file "$socks_stage/upstream.json" -vpn-config "$EXISTING_CFG" -check ||
+        die "некорректный конфиг выходного SOCKS5"
+fi
+if [ "$EGRESS" = proxy ] || { [ "$EGRESS" = keep ] && [ -f "$EXISTING_SOCKS/upstream.json" ]; }; then
+    EGRESS_LINE="через второй сервер по SOCKS5"
+else
+    EGRESS_LINE="напрямую"
+fi
+
 # ---------- A-запись ----------
 # Если домен не указывает сюда, Let's Encrypt откажет, а лимит на неудачные
 # проверки потратится. Лучше остановиться здесь.
@@ -278,6 +348,8 @@ cat <<EOF
   /etc/masquevpn/server.json                конфигурация (домен $DOMAIN, порты $PORT_LIST)
   /etc/masquevpn/clients.json               реестр клиентов, первый клиент
 $ACME_LINE  /etc/systemd/system/masquevpn.service     служба, запуск при загрузке
+  $SOCKS_DIR/client.json       конфиг доступа к SOCKS5 (TCP/$SOCKS_PORT)
+  Выход VPN и SOCKS5: $EGRESS_LINE
 
   Порты:          $PORTS
   Сертификат:     $CERT_WHERE
@@ -333,6 +405,13 @@ say "ставлю бинарник в /usr/local/bin/vpnserver"
 install -m 0755 "$here/$BIN" /usr/local/bin/vpnserver
 mkdir -p /etc/masquevpn /var/lib/masquevpn
 chmod 0700 /etc/masquevpn /var/lib/masquevpn
+/usr/local/bin/vpnserver socks init -dir "$SOCKS_DIR" -listen ":$SOCKS_PORT" -address "$DOMAIN:$SOCKS_PORT" ||
+    die "не удалось подготовить SOCKS5"
+case "$EGRESS" in
+    proxy) /usr/local/bin/vpnserver socks import -dir "$SOCKS_DIR" -file "$socks_stage/upstream.json" ||
+        die "не удалось сохранить конфиг выходного SOCKS5" ;;
+    direct) rm -f "$SOCKS_DIR/upstream.json" ;;
+esac
 if [ "$OWN_CERT" = "no" ]; then
     mkdir -p /var/lib/masquevpn/acme && chmod 0700 /var/lib/masquevpn/acme
 fi
@@ -481,15 +560,19 @@ else
 fi
 
 # ---------- файрвол ----------
+/usr/local/bin/vpnserver -config /etc/masquevpn/server.json -socks-dir "$SOCKS_DIR" -check ||
+    die "проверка конфигурации сервера не прошла"
 case "$FIREWALL" in
     ufw)
         for p in $PORT_LIST; do ufw allow "$p/udp" >/dev/null; done
-        say "ufw: открыты $UDP_WORDS"
+        ufw allow "$SOCKS_PORT/tcp" >/dev/null
+        say "ufw: открыты $UDP_WORDS и $SOCKS_PORT/tcp"
         ;;
     firewalld)
         for p in $PORT_LIST; do firewall-cmd --permanent --add-port="$p/udp" >/dev/null; done
+        firewall-cmd --permanent --add-port="$SOCKS_PORT/tcp" >/dev/null
         firewall-cmd --reload >/dev/null
-        say "firewalld: открыты $UDP_WORDS"
+        say "firewalld: открыты $UDP_WORDS и $SOCKS_PORT/tcp"
         ;;
 esac
 
@@ -502,7 +585,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/vpnserver -config /etc/masquevpn/server.json
+ExecStart=/usr/local/bin/vpnserver -config /etc/masquevpn/server.json -socks-dir /etc/masquevpn/socks
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes
@@ -556,6 +639,9 @@ echo "   клиенты:       vpnserver clients list -config /etc/masquevpn/ser
 echo "   новый клиент:  vpnserver clients add -config /etc/masquevpn/server.json -name ИМЯ -server $DOMAIN:$FIRST_PORT -out /root/ИМЯ.json"
 echo "   порты UDP:     $PORT_LIST — откройте их и в файрволе хостинга (панель провайдера), если он есть"
 echo "   доступ первого клиента: /etc/masquevpn/client-first.link (ссылка = ключ, не пересылайте открыто)"
+echo "   конфиг SOCKS5: $SOCKS_DIR/client.json (содержит пароль)"
+echo "   порт SOCKS5:   TCP/$SOCKS_PORT — откройте его в файрволе хостинга для подключающихся серверов"
+echo "   выход трафика VPN и SOCKS5: $EGRESS_LINE"
 echo "   диагностика:   sudo sh $here/diag.sh"
 if [ "$OWN_CERT" = "no" ] && [ "$MODE" != "--production" ]; then
     echo

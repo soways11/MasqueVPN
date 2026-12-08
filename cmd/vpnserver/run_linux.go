@@ -26,6 +26,7 @@ import (
 	"github.com/soways11/masquevpn/internal/masque"
 	"github.com/soways11/masquevpn/internal/netsetup"
 	"github.com/soways11/masquevpn/internal/site"
+	"github.com/soways11/masquevpn/internal/socksegress"
 	"github.com/soways11/masquevpn/internal/tun"
 	"github.com/soways11/masquevpn/internal/tunnel"
 	"github.com/soways11/masquevpn/internal/version"
@@ -273,7 +274,9 @@ func profileName(cfg *config.Server, p *fingerprint.ServerProfile) string {
 	}
 }
 
-func run(ctx context.Context, cfg *config.Server, log *slog.Logger) error {
+func run(ctx context.Context, cfg *config.Server, log *slog.Logger, socks socksOptions) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	tlsQUIC, tlsTCP, acmeMgr, host, err := certificates(cfg, log)
 	if err != nil {
 		return err
@@ -329,7 +332,7 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		if p.Addr().Is6() {
+		if p.Addr().Is6() && socks.upstream == nil {
 			// Выдать адрес и не иметь IPv6 наружу — значит отправить
 			// клиента в чёрную дыру: он предпочтёт IPv6, и соединения
 			// будут молча висеть.
@@ -360,7 +363,7 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	removeFilter, err := netsetup.FilterTunnel(dev.Name(), gwAddrs, allow, cfg.AllowClientToClient)
+	removeFilter, err := netsetup.FilterTunnel(dev.Name(), gwAddrs, allow, cfg.AllowClientToClient, socks.upstream != nil)
 	if err != nil {
 		return fmt.Errorf("фильтр серверного TUN: %w", err)
 	}
@@ -369,10 +372,12 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger) error {
 			log.Warn("снятие фильтра серверного TUN", "err", err)
 		}
 	}()
-	if err := netsetup.EnableForwarding(); err != nil {
-		return err
+	if socks.upstream == nil || cfg.AllowClientToClient {
+		if err := netsetup.EnableForwarding(); err != nil {
+			return err
+		}
 	}
-	if !cfg.NAT.Disabled {
+	if socks.upstream == nil && !cfg.NAT.Disabled {
 		nat := &netsetup.NAT{
 			TunIface:   dev.Name(),
 			Sources:    sources,
@@ -395,7 +400,31 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger) error {
 		log.Info("NAT включён", "sources", sources, "out", out, "mss_clamp", !cfg.NAT.NoMSSClamp)
 	}
 
-	router := tunnel.NewRouter(dev, tunnel.RouterOptions{Logger: log})
+	routerDevice := dev
+	if socks.upstream != nil {
+		dial, err := socksegress.NewUpstream(*socks.upstream)
+		if err != nil {
+			return err
+		}
+		routerDevice, err = socksegress.RouteDevice(ctx, dev, sources, dial)
+		if err != nil {
+			return fmt.Errorf("маршрутизация SOCKS5: %w", err)
+		}
+		defer routerDevice.Close()
+		if err := startSOCKS(ctx, socks.server, dial, log); err != nil {
+			return err
+		}
+		log.Info("выход VPN и SOCKS5", "upstream", socks.upstream.Address)
+	} else if socks.server != nil {
+		dial, err := socksInternetDial()
+		if err != nil {
+			return err
+		}
+		if err := startSOCKS(ctx, socks.server, dial, log); err != nil {
+			return err
+		}
+	}
+	router := tunnel.NewRouter(routerDevice, tunnel.RouterOptions{Logger: log})
 
 	fallback, closeFallback, err := buildFallback(cfg, host, log)
 	if err != nil {
@@ -574,4 +603,28 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger) error {
 		_ = srv.Close()
 		return fmt.Errorf("TUN: %w", err)
 	}
+}
+
+func startSOCKS(ctx context.Context, cfg *socksegress.ServerConfig, dial socksegress.DialFunc, log *slog.Logger) error {
+	if _, err := socksegress.Listen(ctx, *cfg, dial); err != nil {
+		return fmt.Errorf("слушатель SOCKS5: %w", err)
+	}
+	log.Info("слушатель SOCKS5 запущен", "listen", cfg.Listen)
+	return nil
+}
+
+func socksInternetDial() (socksegress.DialFunc, error) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, fmt.Errorf("локальные адреса SOCKS5: %w", err)
+	}
+	local := make(map[netip.Addr]bool)
+	for _, addr := range addrs {
+		if prefix, err := netip.ParsePrefix(addr.String()); err == nil {
+			local[prefix.Addr().Unmap()] = true
+		}
+	}
+	return socksegress.DirectDial(func(ip netip.Addr) bool {
+		return !local[ip] && netsetup.PublicTunnelDestination(ip)
+	}), nil
 }
