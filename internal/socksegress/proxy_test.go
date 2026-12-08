@@ -111,13 +111,19 @@ func TestTwoServersRelayTCPAndUDP(t *testing.T) {
 		}
 		defer c.Close()
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-		for _, v := range []string{"first", "", "third packet"} {
+		packets := []string{"first", "third packet"}
+		if runtime.GOOS != "windows" {
+			// On Windows, Go's connected UDPConn.Write returns without
+			// sending a zero-length payload.
+			packets = []string{"first", "", "third packet"}
+		}
+		for _, v := range packets {
 			if _, err := c.Write([]byte(v)); err != nil {
 				t.Fatal(err)
 			}
 		}
 		p := make([]byte, 100)
-		for _, want := range []string{"first", "", "third packet"} {
+		for _, want := range packets {
 			n, err := c.Read(p)
 			if err != nil || string(p[:n]) != want {
 				t.Fatalf("got %q, err=%v, want %q", p[:n], err, want)
