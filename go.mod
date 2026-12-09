@@ -23,19 +23,15 @@ require (
 	github.com/quic-go/quic-go v0.59.0
 	github.com/refraction-networking/uquic v0.0.6
 	github.com/refraction-networking/utls v1.8.2
-	github.com/things-go/go-socks5 v0.1.4
 	github.com/vishvananda/netlink v1.3.1
-	github.com/xjasonlyu/tun2socks/v2 v2.6.0
 	golang.org/x/crypto v0.41.0
 	golang.org/x/image v0.20.0
 	golang.org/x/sys v0.35.0
-	gvisor.dev/gvisor v0.0.0-20250523182742-eede7a881b20
 )
 
 require (
 	github.com/andybalholm/brotli v1.1.0 // indirect
 	github.com/gaukas/godicttls v0.0.4 // indirect
-	github.com/google/btree v1.1.3 // indirect
 	github.com/google/go-cmp v0.6.0 // indirect
 	github.com/google/gopacket v1.1.19 // indirect
 	github.com/klauspost/compress v1.17.8 // indirect
@@ -46,7 +42,6 @@ require (
 	golang.org/x/net v0.43.0 // indirect
 	golang.org/x/sync v0.16.0 // indirect
 	golang.org/x/text v0.28.0 // indirect
-	golang.org/x/time v0.11.0 // indirect
 )
 
 replace gopkg.in/yaml.v3 => github.com/go-yaml/yaml/v3 v3.0.1

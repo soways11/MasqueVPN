@@ -15,7 +15,7 @@ const tunnelFilterTable = "masquevpn_ingress"
 
 // FilterTunnel ограничивает доступ с серверного TUN к самому серверу и
 // сетям за ним. Фильтр работает независимо от NAT.
-func FilterTunnel(iface string, gateways, allow []netip.Prefix, allowPeers, proxyOnly bool) (func() error, error) {
+func FilterTunnel(iface string, gateways, allow []netip.Prefix, allowPeers bool) (func() error, error) {
 	name := tunnelFilterTable
 	if iface != "masquevpn0" {
 		// У каждого TUN своя таблица. Кодируем имя интерфейса, чтобы
@@ -37,7 +37,7 @@ func FilterTunnel(iface string, gateways, allow []netip.Prefix, allowPeers, prox
 		}
 	}
 	table := c.AddTable(&nftables.Table{Name: name, Family: nftables.TableFamilyINet})
-	addTunnelFilterRules(c, table, iface, gateways, allow, allowPeers, proxyOnly)
+	addTunnelFilterRules(c, table, iface, gateways, allow, allowPeers)
 	if err := c.Flush(); err != nil {
 		return nil, fmt.Errorf("nftables: %w", err)
 	}
@@ -47,7 +47,7 @@ func FilterTunnel(iface string, gateways, allow []netip.Prefix, allowPeers, prox
 	}, nil
 }
 
-func addTunnelFilterRules(c *nftables.Conn, table *nftables.Table, iface string, gateways, allow []netip.Prefix, allowPeers, proxyOnly bool) {
+func addTunnelFilterRules(c *nftables.Conn, table *nftables.Table, iface string, gateways, allow []netip.Prefix, allowPeers bool) {
 	input := c.AddChain(&nftables.Chain{
 		Name: "input", Table: table, Type: nftables.ChainTypeFilter,
 		Hooknum: nftables.ChainHookInput, Priority: nftables.ChainPriorityFilter,
@@ -104,11 +104,6 @@ func addTunnelFilterRules(c *nftables.Conn, table *nftables.Table, iface string,
 	}
 	rule(input, expr.VerdictDrop)
 
-	if proxyOnly {
-		rule(forward, expr.VerdictDrop)
-		return
-	}
-
 	for _, prefix := range restrictedTunnelDestinations {
 		if dest := daddrMatch(prefix); dest != nil {
 			rule(forward, expr.VerdictDrop, dest...)
@@ -121,20 +116,6 @@ func addTunnelFilterRules(c *nftables.Conn, table *nftables.Table, iface string,
 			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.NFPROTO_IPV6}},
 		)
 	}
-}
-
-// PublicTunnelDestination applies the same special-use address policy to
-// SOCKS egress as the normal TUN forwarding filter.
-func PublicTunnelDestination(addr netip.Addr) bool {
-	if !addr.IsGlobalUnicast() || addr.Is6() && !netip.MustParsePrefix("2000::/3").Contains(addr) {
-		return false
-	}
-	for _, prefix := range restrictedTunnelDestinations {
-		if prefix.Contains(addr) {
-			return false
-		}
-	}
-	return true
 }
 
 var restrictedTunnelDestinations = []netip.Prefix{

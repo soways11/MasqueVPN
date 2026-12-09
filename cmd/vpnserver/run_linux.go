@@ -26,7 +26,6 @@ import (
 	"github.com/soways11/masquevpn/internal/masque"
 	"github.com/soways11/masquevpn/internal/netsetup"
 	"github.com/soways11/masquevpn/internal/site"
-	"github.com/soways11/masquevpn/internal/socksegress"
 	"github.com/soways11/masquevpn/internal/tun"
 	"github.com/soways11/masquevpn/internal/tunnel"
 	"github.com/soways11/masquevpn/internal/version"
@@ -274,9 +273,9 @@ func profileName(cfg *config.Server, p *fingerprint.ServerProfile) string {
 	}
 }
 
-func run(ctx context.Context, cfg *config.Server, log *slog.Logger, socks socksOptions) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+func run(ctx context.Context, cfg *config.Server, log *slog.Logger, relay *config.Client) error {
+	ctx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
 	tlsQUIC, tlsTCP, acmeMgr, host, err := certificates(cfg, log)
 	if err != nil {
 		return err
@@ -332,7 +331,7 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, socks socksO
 		if err != nil {
 			return err
 		}
-		if p.Addr().Is6() && socks.upstream == nil {
+		if p.Addr().Is6() && relay == nil {
 			// Выдать адрес и не иметь IPv6 наружу — значит отправить
 			// клиента в чёрную дыру: он предпочтёт IPv6, и соединения
 			// будут молча висеть.
@@ -351,6 +350,9 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, socks socksO
 		return errors.New("нет пригодных пулов адресов")
 	}
 
+	if relay != nil && cfg.TUN.Name == netsetup.RelayIface {
+		return fmt.Errorf("имя %s зарезервировано для QUIC-выхода", netsetup.RelayIface)
+	}
 	dev, err := tun.Open(cfg.TUN.Name, cfg.TUN.MTU)
 	if err != nil {
 		return err
@@ -363,7 +365,7 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, socks socksO
 	if err != nil {
 		return err
 	}
-	removeFilter, err := netsetup.FilterTunnel(dev.Name(), gwAddrs, allow, cfg.AllowClientToClient, socks.upstream != nil)
+	removeFilter, err := netsetup.FilterTunnel(dev.Name(), gwAddrs, allow, cfg.AllowClientToClient)
 	if err != nil {
 		return fmt.Errorf("фильтр серверного TUN: %w", err)
 	}
@@ -372,12 +374,10 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, socks socksO
 			log.Warn("снятие фильтра серверного TUN", "err", err)
 		}
 	}()
-	if socks.upstream == nil || cfg.AllowClientToClient {
-		if err := netsetup.EnableForwarding(); err != nil {
-			return err
-		}
+	if err := netsetup.EnableForwarding(); err != nil {
+		return err
 	}
-	if socks.upstream == nil && !cfg.NAT.Disabled {
+	if relay == nil && !cfg.NAT.Disabled {
 		nat := &netsetup.NAT{
 			TunIface:   dev.Name(),
 			Sources:    sources,
@@ -400,31 +400,29 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, socks socksO
 		log.Info("NAT включён", "sources", sources, "out", out, "mss_clamp", !cfg.NAT.NoMSSClamp)
 	}
 
-	routerDevice := dev
-	if socks.upstream != nil {
-		dial, err := socksegress.NewUpstream(*socks.upstream)
-		if err != nil {
-			return err
+	var quicDone <-chan error
+	if _, err := net.InterfaceByName(netsetup.RelayIface); err != nil {
+		if err := netsetup.ClearRelayRouting(); err != nil {
+			return fmt.Errorf("очистка прежней QUIC-маршрутизации: %w", err)
 		}
-		routerDevice, err = socksegress.RouteDevice(ctx, dev, sources, dial)
-		if err != nil {
-			return fmt.Errorf("маршрутизация SOCKS5: %w", err)
-		}
-		defer routerDevice.Close()
-		if err := startSOCKS(ctx, socks.server, dial, log); err != nil {
-			return err
-		}
-		log.Info("выход VPN и SOCKS5", "upstream", socks.upstream.Address)
-	} else if socks.server != nil {
-		dial, err := socksInternetDial()
-		if err != nil {
-			return err
-		}
-		if err := startSOCKS(ctx, socks.server, dial, log); err != nil {
-			return err
-		}
+	} else if relay != nil {
+		return fmt.Errorf("интерфейс QUIC-выхода %s уже используется", netsetup.RelayIface)
 	}
-	router := tunnel.NewRouter(routerDevice, tunnel.RouterOptions{Logger: log})
+	if relay != nil {
+		done, stop, err := startQUICEgress(ctx, relay, dev, gwAddrs, log)
+		if err != nil {
+			return fmt.Errorf("QUIC-выход: %w", err)
+		}
+		defer func() {
+			// Close VPN ingress before removing the relay's forwarding guard.
+			cancelRun()
+			_ = dev.Close()
+			stop()
+		}()
+		quicDone = done
+		log.Info("выход VPN поверх QUIC", "upstream", relay.Server)
+	}
+	router := tunnel.NewRouter(dev, tunnel.RouterOptions{Logger: log})
 
 	fallback, closeFallback, err := buildFallback(cfg, host, log)
 	if err != nil {
@@ -602,29 +600,8 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, socks socksO
 	case err := <-routerDone:
 		_ = srv.Close()
 		return fmt.Errorf("TUN: %w", err)
+	case err := <-quicDone:
+		_ = srv.Close()
+		return fmt.Errorf("QUIC-выход: %w", err)
 	}
-}
-
-func startSOCKS(ctx context.Context, cfg *socksegress.ServerConfig, dial socksegress.DialFunc, log *slog.Logger) error {
-	if _, err := socksegress.Listen(ctx, *cfg, dial); err != nil {
-		return fmt.Errorf("слушатель SOCKS5: %w", err)
-	}
-	log.Info("слушатель SOCKS5 запущен", "listen", cfg.Listen)
-	return nil
-}
-
-func socksInternetDial() (socksegress.DialFunc, error) {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil, fmt.Errorf("локальные адреса SOCKS5: %w", err)
-	}
-	local := make(map[netip.Addr]bool)
-	for _, addr := range addrs {
-		if prefix, err := netip.ParsePrefix(addr.String()); err == nil {
-			local[prefix.Addr().Unmap()] = true
-		}
-	}
-	return socksegress.DirectDial(func(ip netip.Addr) bool {
-		return !local[ip] && netsetup.PublicTunnelDestination(ip)
-	}), nil
 }

@@ -28,7 +28,7 @@ rm -f /usr/local/bin/vpnserver
 say "бинарник и служба удалены"
 
 # Сервер снимает таблицы NAT и фильтра TUN при остановке.
-for t in masquevpn masquevpn_ingress govpn; do
+for t in masquevpn masquevpn_ingress masquevpn_relay govpn; do
     if command -v nft >/dev/null 2>&1 && nft list table inet "$t" >/dev/null 2>&1; then
         nft delete table inet "$t" || true
         say "таблица nftables inet $t удалена"

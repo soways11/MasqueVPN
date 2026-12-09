@@ -41,9 +41,8 @@ run systemctl is-enabled masquevpn
 run systemctl is-active masquevpn
 run systemctl status masquevpn --no-pager -l
 run sh -c '/usr/local/bin/vpnserver -config /etc/masquevpn/server.json -check'
-if [ -f /etc/masquevpn/socks/server.json ]; then
-    run /usr/local/bin/vpnserver -config /etc/masquevpn/server.json -socks-dir /etc/masquevpn/socks -check
-    run sh -c 'p=$(/usr/local/bin/vpnserver socks port) && ss -lntpH "( sport = :$p )"'
+if [ -f /etc/masquevpn/relay.json ]; then
+    run /usr/local/bin/vpnserver -config /etc/masquevpn/server.json -upstream-quic /etc/masquevpn/relay.json -check
 fi
 
 section "журнал (последние 200 строк)"
