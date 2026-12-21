@@ -38,70 +38,11 @@ import (
 	"github.com/soways11/masquevpn/internal/masque"
 )
 
-// Профили отпечатка (значения поля Config.Parrot). Профиль по умолчанию снят с
-// живого Chrome утилитой fpcapture и встроен в бинарник; остальные достались от
-// авторов uquic и устарели.
-//
-// # Почему свежий профиль пришлось снимать самим
-//
-// Проверено 2026-09-17. В uTLS v1.8.2 есть спеки Chrome 120/131/133, но они
-// сделаны для TLS-over-TCP. Построить из них QUIC-профиль нельзя, и дело не в
-// трудоёмкости: QUIC-профиль обязан нести список ТРАНСПОРТНЫХ ПАРАМЕТРОВ QUIC
-// (uquic вызывает PopulateFromUQUIC над ним), а в TCP-спеке их нет и быть не
-// может — у TLS поверх TCP таких параметров не существует. Это вторая, отдельная
-// ось отпечатка, и вывести её из первой невозможно.
-//
-// Попытка довести вывод до рабочего состояния упирается в цепочку:
-// версии TLS → ALPN (h2 вместо h3) → supported_versions (TLS 1.2 и GREASE) →
-// отсутствующие транспортные параметры; а у Chrome 131/133 ClientHello вдобавок
-// не помещается в компоновку Initial-пакета от Chrome 115 (ECH и постквантовый
-// обмен ключами) — uquic отвечает «failed to reassemble CRYPTO frames».
-//
-// Каждая такая правка уводит дальше от настоящего браузера. Результатом был бы
-// не «Chrome 133», а химера: TLS-расширения от 133, транспортные параметры от
-// 115 — сочетание, которого нет ни у одного живого клиента. Отпечаток «почти
-// Chrome» детекторы ловят лучше, чем точный отпечаток старой версии, поэтому
-// такой профиль сознательно НЕ добавлен.
-//
-// Правильный путь — снять отпечаток с настоящего браузера и подставить его
-// через Config.CustomSpec. См. README, раздел «Свежий отпечаток».
-const (
-	// ParrotChrome153 — отпечаток, снятый с живого Chrome 153 утилитой
-	// fpcapture и встроенный в бинарник. В отличие от профилей ниже, он не
-	// собран из кода uquic, а разобран из настоящего ClientHello, поэтому
-	// несёт и то, чего в uquic нет вовсе: постквантовый key_share,
-	// trust_anchors, новый номер ALPS. ECH из записи выбрасывается: его режет
-	// DPI, а проекту он не нужен — SNI открыт (см. Fingerprint.Spec).
-	ParrotChrome153 = "chrome-153"
-	// ParrotFirefox146 — отпечаток, снятый с живого Firefox 146 (Linux)
-	// утилитой fpcapture и встроенный в бинарник. Стек Gecko/NSS, а не
-	// BoringSSL: другой набор расширений (record_size_limit,
-	// extended_master_secret, delegated_credentials, renegotiation_info) и
-	// другой ClientHello — то есть на проводе он реально отличается от Chrome,
-	// тогда как Chrome/Yandex/Edge различить нельзя. ECH и домен съёма из SNI
-	// вычищены при встраивании (см. Fingerprint.Spec).
-	ParrotFirefox146    = "firefox-146"
-	ParrotChrome115     = "chrome-115"
-	ParrotChrome115IPv6 = "chrome-115-ipv6"
-	ParrotFirefox116    = "firefox-116"
-	// ParrotChrome115NoGREASE — профиль uquic как есть, без добавленного
-	// GREASE (см. withChromeGREASE). Для сравнения в тестах.
-	ParrotChrome115NoGREASE = "chrome-115-no-grease"
-)
+//go:embed profiles/chrome-156.json
+var chrome156Profile []byte
 
-// DefaultParrot — профиль по умолчанию.
-//
-// Профиль Chrome 115 — это 2023 год, и трёхлетний браузер среди живых сам по
-// себе примета. Умолчанием служит снятый отпечаток.
-const DefaultParrot = ParrotChrome153
-
-// DefaultPool — профили отпечатка по умолчанию для выбора по здоровью, когда
-// клиент не задал ни fingerprint_file, ни fingerprint_pool, ни явный parrot.
-// Два различимых на проводе отпечатка: Chromium (chrome-153) и Firefox
-// (firefox-146). Chrome/Yandex/Edge между собой наблюдатель не различает (все
-// BoringSSL), поэтому второго Chromium в пуле нет — он не добавил бы
-// разнообразия.
-var DefaultPool = []string{ParrotChrome153, ParrotFirefox146}
+//go:embed profiles/firefox-153.json
+var firefox153Profile []byte
 
 //go:embed profiles/chrome-153.json
 var chrome153Profile []byte
@@ -114,15 +55,22 @@ func Available() bool { return true }
 
 // Parrots возвращает список встроенных профилей отпечатка.
 func Parrots() []string {
-	return []string{ParrotChrome153, ParrotFirefox146, ParrotChrome115, ParrotChrome115IPv6, ParrotFirefox116, ParrotChrome115NoGREASE}
+	return []string{ParrotChrome156, ParrotFirefox153, ParrotChrome153, ParrotFirefox146, ParrotChrome115, ParrotChrome115IPv6, ParrotFirefox116, ParrotChrome115NoGREASE}
 }
 
-// embeddedProfiles — снятые с живых браузеров профили, встроенные в бинарник
+// embeddedProfileJSON — снятые с живых браузеров профили, встроенные в бинарник
 // (в отличие от профилей ниже, собранных из кода uquic). Пустое имя — профиль
 // по умолчанию.
 func embeddedProfileJSON(name string) ([]byte, bool) {
+	if name == "" {
+		name = DefaultParrot
+	}
 	switch name {
-	case "", ParrotChrome153:
+	case ParrotChrome156:
+		return chrome156Profile, true
+	case ParrotFirefox153:
+		return firefox153Profile, true
+	case ParrotChrome153:
 		return chrome153Profile, true
 	case ParrotFirefox146:
 		return firefox146Profile, true

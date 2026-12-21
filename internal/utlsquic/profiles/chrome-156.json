@@ -1,0 +1,111 @@
+{
+  "source": "Chromium 156.0.8078.79, Debian 13 amd64",
+  "captured_at": "2026-12-21T13:26:20Z",
+  "datagram_size": 1250,
+  "src_conn_id_len": 0,
+  "dest_conn_id_len": 8,
+  "packet_number_len": 1,
+  "init_packet_number": 1,
+  "cipher_suites": [
+    4865,
+    4866,
+    4867
+  ],
+  "extensions": [
+    {
+      "id": 0
+    },
+    {
+      "id": 51,
+      "data": "AAgR7AAAAB0AAA=="
+    },
+    {
+      "id": 17613,
+      "data": "AAMCaDM="
+    },
+    {
+      "id": 51764,
+      "data": "ALgFgt8TAgEFgt8TAgYFgt8TAg0Fgt8TAg4Fgt8TAg8Fgt8TAhIFgt8TAhMFgt8TAhQIg5pkjJstAQcIg5pkjJstAQgIg5pkjJstAQkIg5pkjJstAQoIg5pkjJstAQsIg5pkjJstAQwIg5pkjJstAQ0Ig5pkjJstARIIg5pkjJstARME1nkJAQTWeQkEBNZ5CQUE1nkJBgTWeQkHBNZ5CQgE1nkJCgTWeQkLBNZ5CQwE1nkJDQTWeQkP"
+    },
+    {
+      "id": 27,
+      "data": "AgAC"
+    },
+    {
+      "id": 43,
+      "data": "AgME"
+    },
+    {
+      "id": 13,
+      "data": "ABIEAwgEBAEFAwgFBQEIBgYBAgE="
+    },
+    {
+      "id": 45,
+      "data": "AQE="
+    },
+    {
+      "id": 10,
+      "data": "AAgR7AAdABcAGA=="
+    },
+    {
+      "id": 57
+    },
+    {
+      "id": 16,
+      "data": "AAMCaDM="
+    }
+  ],
+  "transport_params": [
+    {
+      "id": 4,
+      "value": "gPAAAA=="
+    },
+    {
+      "id": 5,
+      "value": "gGAAAA=="
+    },
+    {
+      "id": 9,
+      "value": "QGc="
+    },
+    {
+      "id": 3,
+      "value": "RcA="
+    },
+    {
+      "id": 6,
+      "value": "gGAAAA=="
+    },
+    {
+      "id": 15
+    },
+    {
+      "id": 44534344311396457,
+      "value": "Ckrvl7RP6JAbG7g8Bdil"
+    },
+    {
+      "id": 32,
+      "value": "gAEAAA=="
+    },
+    {
+      "id": 8,
+      "value": "QGQ="
+    },
+    {
+      "id": 1,
+      "value": "gAB1MA=="
+    },
+    {
+      "id": 12584,
+      "value": "T1JJRw=="
+    },
+    {
+      "id": 17,
+      "value": "AAAAASoqmroAAAAB"
+    },
+    {
+      "id": 7,
+      "value": "gGAAAA=="
+    }
+  ]
+}

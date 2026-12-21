@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -132,11 +133,30 @@ func readWithTimeout(c *masque.Conn, buf []byte, d time.Duration) (int, error) {
 	}
 }
 
-// Главный тест: полноценная CONNECT-IP сессия через uTLS-транспорт с отпечатком
-// Chrome против нашего обычного quic-go сервера.
+// Проверяем повторное подключение и передачу пакетов с обоими профилями.
+// Отдельно проверяем выбор по пустому имени при прямом вызове Dial.
 func TestConnectIPOverUTLS(t *testing.T) {
-	e := startServer(t, masque.ServerConfig{OnSession: echoSession})
-	c, err := dial(t, e)
+	if !slices.Equal(DefaultPool, []string{"chrome-156", "firefox-153"}) {
+		t.Fatalf("пул по умолчанию: %v", DefaultPool)
+	}
+	first, ok := embeddedProfileJSON(DefaultPool[0])
+	implicit, found := embeddedProfileJSON("")
+	if !ok || !found || !bytes.Equal(first, implicit) {
+		t.Fatal("пустое имя должно выбирать первый профиль пула")
+	}
+	for _, name := range []string{"", ParrotChrome156, ParrotFirefox153} {
+		t.Run(name, func(t *testing.T) {
+			e := startServer(t, masque.ServerConfig{OnSession: echoSession})
+			for attempt := range 2 {
+				checkConnectIP(t, e, name, attempt)
+			}
+		})
+	}
+}
+
+func checkConnectIP(t *testing.T, e *env, name string, attempt int) {
+	t.Helper()
+	c, err := dial(t, e, func(cfg *Config) { cfg.Parrot = name })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +168,11 @@ func TestConnectIPOverUTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("адрес не выдан: %v", err)
 	}
-	if len(prefixes) != 1 || prefixes[0].String() != "10.8.0.2/32" {
+	if len(prefixes) != 1 || !prefixes[0].IsSingleIP() || !netip.MustParsePrefix("10.8.0.0/24").Contains(prefixes[0].Addr()) {
 		t.Fatalf("выдан адрес %v", prefixes)
+	}
+	if attempt == 0 && prefixes[0].String() != "10.8.0.2/32" {
+		t.Fatalf("первый адрес пула: %v", prefixes)
 	}
 	// ROUTE_ADVERTISEMENT доходит следом.
 	deadline := time.Now().Add(5 * time.Second)

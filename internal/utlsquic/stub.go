@@ -24,23 +24,6 @@ import (
 // ErrNotBuilt возвращается, если бинарник собран без тега `utls`.
 var ErrNotBuilt = errors.New("utlsquic: собрано без тега utls (пересоберите: go build -tags utls)")
 
-// Профили отпечатка (значения Config.Parrot) — те же имена, что и в utls-сборке.
-const (
-	ParrotChrome153     = "chrome-153"
-	ParrotFirefox146    = "firefox-146"
-	ParrotChrome115     = "chrome-115"
-	ParrotChrome115IPv6 = "chrome-115-ipv6"
-	ParrotFirefox116    = "firefox-116"
-)
-
-// DefaultParrot — профиль по умолчанию.
-const DefaultParrot = ParrotChrome153
-
-// DefaultPool — профили по умолчанию для выбора по здоровью (те же имена, что
-// и в utls-сборке). В сборке без тега utls пул не используется (транспорт не
-// utls), но имя должно существовать для компиляции вызывающего кода.
-var DefaultPool = []string{ParrotChrome153, ParrotFirefox146}
-
 // Available сообщает, собран ли бинарник с поддержкой uTLS.
 func Available() bool { return false }
 

@@ -17,7 +17,7 @@ val releaseSigning = Properties().apply {
 // Версия приложения. В релизе (GitHub Actions) приходит из тега:
 //   ./gradlew assembleRelease -PversionName=1.0.0
 // Локально — значение ниже; build-apk.ps1/.sh его не меняют.
-val appVersion = (project.findProperty("versionName") as String?) ?: "1.2.0"
+val appVersion = (project.findProperty("versionName") as String?) ?: "1.3.1"
 
 // versionCode выводится из версии: 1.2.3 → 1020300. Android не ставит APK с
 // МЕНЬШИМ versionCode поверх большего, поэтому номер обязан расти вместе с
@@ -29,7 +29,9 @@ fun versionCodeOf(v: String): Int {
     val m = Regex("^(\\d+)\\.(\\d+)\\.(\\d+)").find(v)
         ?: throw GradleException("версия «$v»: ожидалось X.Y.Z")
     val (major, minor, patch) = m.destructured
-    return major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100
+    // Под тем же тегом уже выходила сборка 1030100.
+    val rebuild = if (v == "1.3.1") 1 else 0
+    return major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100 + rebuild
 }
 
 // Тексты лицензий внутрь APK. На desktop LICENSE и THIRD_PARTY_NOTICES.txt

@@ -1,0 +1,122 @@
+{
+  "source": "Firefox 153.5.1esr, Debian 13 amd64",
+  "captured_at": "2026-12-21T13:26:43Z",
+  "datagram_size": 1252,
+  "src_conn_id_len": 3,
+  "dest_conn_id_len": 13,
+  "packet_number_len": 1,
+  "init_packet_number": 28,
+  "cipher_suites": [
+    4865,
+    4867,
+    4866
+  ],
+  "extensions": [
+    {
+      "id": 16,
+      "data": "AAMCaDM="
+    },
+    {
+      "id": 45,
+      "data": "AQE="
+    },
+    {
+      "id": 34,
+      "data": "AAgEAwUDBgMCAw=="
+    },
+    {
+      "id": 10,
+      "data": "AAoR7AAdABcAGAAZ"
+    },
+    {
+      "id": 23
+    },
+    {
+      "id": 27,
+      "data": "BgABAAMAAg=="
+    },
+    {
+      "id": 5,
+      "data": "AQAAAAA="
+    },
+    {
+      "id": 51,
+      "data": "AAwR7AAAAB0AAAAXAAA="
+    },
+    {
+      "id": 43,
+      "data": "AgME"
+    },
+    {
+      "id": 0
+    },
+    {
+      "id": 65281,
+      "data": "AA=="
+    },
+    {
+      "id": 28,
+      "data": "QAE="
+    },
+    {
+      "id": 13,
+      "data": "ABYEAwUDBgMCAwgECAUIBgQBBQEGAQIB"
+    },
+    {
+      "id": 57
+    }
+  ],
+  "transport_params": [
+    {
+      "id": 1,
+      "value": "gAB1MA=="
+    },
+    {
+      "id": 4,
+      "value": "gYAAAA=="
+    },
+    {
+      "id": 5,
+      "value": "gMAAAA=="
+    },
+    {
+      "id": 6,
+      "value": "gBAAAA=="
+    },
+    {
+      "id": 7,
+      "value": "gBAAAA=="
+    },
+    {
+      "id": 8,
+      "value": "QGQ="
+    },
+    {
+      "id": 9,
+      "value": "QGQ="
+    },
+    {
+      "id": 11,
+      "value": "FA=="
+    },
+    {
+      "id": 14,
+      "value": "CA=="
+    },
+    {
+      "id": 15
+    },
+    {
+      "id": 17,
+      "value": "AAAAAcqKuroAAAAB"
+    },
+    {
+      "id": 4278378010,
+      "value": "Q+g="
+    },
+    {
+      "id": 32,
+      "value": "gAD//w=="
+    }
+  ]
+}
