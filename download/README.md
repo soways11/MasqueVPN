@@ -1,6 +1,6 @@
-# Установщики masquevpn 1.3.0
+# Установщики masquevpn 1.3.1
 
-Последний выпуск: [v1.3.0](https://github.com/soways11/MasqueVPN/releases/tag/v1.3.0).
+Последний выпуск: [v1.3.1](https://github.com/soways11/MasqueVPN/releases/tag/v1.3.1).
 
 | система | файл | как поставить |
 |---|---|---|
@@ -14,8 +14,8 @@
 ## SHA-256
 
 ```
-29ad99438819ea481886dc32543f38bc08e37ac29aaf94c807bf1d2c1a6e4455  android/masquevpn.apk
-b89fa3deb070ad06e782f4cf0a8d4d195463aa41fa7fbb99c98c41fd797c6f32  linux/masquevpn_amd64.deb
-93c43d0d20f2334caed3375fe102fe72099a98a4e71fe7e2aa44465f073b59be  linux/masquevpn_arm64.deb
-37ba12a34a51fb250b642443a3f9cc34f739e1d86f0875f3562e5ce5b576e8cd  windows/masquevpn-setup.exe
+048627d6cf871ebb62154b81cc874c1c7dfeb3b298f15f097be99ea9368838bb  android/masquevpn.apk
+d4a6045760bf72aaa66c5fab21d8e571e456097027e0776fcab20e8463503311  linux/masquevpn_amd64.deb
+9bf2f96f24affa91897ca9a58bc778607e9edf57f8436a58633b078d78fe127b  linux/masquevpn_arm64.deb
+aa94ce62c579ebe165bd612d5d2e0e97c26dad456e80b522e2e8bfdeb3b2d4ac  windows/masquevpn-setup.exe
 ```
