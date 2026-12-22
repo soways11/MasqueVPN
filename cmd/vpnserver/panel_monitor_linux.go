@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/soways11/masquevpn/internal/client"
+	"github.com/soways11/masquevpn/internal/config"
 	"github.com/soways11/masquevpn/internal/netsetup"
 	"github.com/soways11/masquevpn/internal/tun"
 	"github.com/soways11/masquevpn/internal/tunnel"
@@ -217,7 +218,9 @@ func (p *panel) testExit() error {
 		return e
 	}
 	cfg.NoReconnect = true
-	d, e := client.NewDialer(cfg, client.Options{})
+	// A lease belongs to the client/device pair. Reusing the relay's
+	// device ID would redirect live replies into this diagnostic session.
+	d, e := client.NewDialer(cfg, client.Options{DeviceID: config.DeviceID() + "/panel-test"})
 	if e != nil {
 		return e
 	}
