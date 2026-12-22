@@ -36,7 +36,7 @@ func startQUICEgress(ctx context.Context, cfg *config.Client, ingress tun.Device
 		_ = dev.Close()
 		return nil, nil, err
 	}
-	removeRoutes, err := netsetup.RelayRoutes(ingress.Name(), gateways)
+	removeRoutes, err := netsetup.RelayRoutes(ingress.Name(), gateways, log)
 	if err != nil {
 		_ = dev.Close()
 		_ = netsetup.RemoveRelayFilter()
@@ -58,6 +58,10 @@ func startQUICEgress(ctx context.Context, cfg *config.Client, ingress tun.Device
 		}
 		if err := netsetup.SetRelayLease(ingress.Name(), gateways, next); err != nil {
 			return err
+		}
+		if slices.ContainsFunc(gateways, func(p netip.Prefix) bool { return p.Addr().Is6() }) &&
+			!slices.ContainsFunc(next, func(p netip.Prefix) bool { return p.Addr().Is6() && p.IsSingleIP() }) {
+			log.Warn("QUIC-выход не выдал IPv6, пересылка IPv6 заблокирована. Проверьте pool6 на выходном сервере")
 		}
 		lease = slices.Clone(next)
 		return nil

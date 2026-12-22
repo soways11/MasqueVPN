@@ -106,13 +106,13 @@ func TestProfilesResolve(t *testing.T) {
 
 func TestDNSCoverConfig(t *testing.T) {
 	base := `{"server":"a:443","auth_key":"` + key + `"`
-	// По умолчанию при полном туннеле прикрытие включено.
+	// Без явного согласия клиента не создаём исключений для DNS.
 	c, err := ParseClient([]byte(base + `}`))
-	if err != nil || !c.DNSCoverEnabled() {
-		t.Fatalf("прикрытие DNS выключено по умолчанию: %v", err)
+	if err != nil || c.DNSCoverEnabled() {
+		t.Fatalf("прикрытие DNS включено по умолчанию: %v", err)
 	}
 	// При раздельном туннеле прикрывать нечего: DNS и так идёт мимо туннеля.
-	c, err = ParseClient([]byte(base + `,"full_tunnel":false,"routes":["10.0.0.0/8"]}`))
+	c, err = ParseClient([]byte(base + `,"full_tunnel":false,"routes":["10.0.0.0/8"],"dns_cover":{}}`))
 	if err != nil || c.DNSCoverEnabled() {
 		t.Fatalf("раздельный туннель: %v", err)
 	}
@@ -125,6 +125,9 @@ func TestDNSCoverConfig(t *testing.T) {
 	c, err = ParseClient([]byte(base + `,"dns_cover":{"servers":["192.0.2.1","192.0.2.2:5353"],"mean_interval":"10s"}}`))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !c.DNSCoverEnabled() {
+		t.Fatal("явное включение прикрытия DNS не сработало")
 	}
 	srv, err := c.DNSCoverServers()
 	if err != nil || len(srv) != 2 || srv[0].Port() != 53 || srv[1].Port() != 5353 {

@@ -4,6 +4,7 @@
 //	vpnserver -config /etc/masquevpn/server.json
 //	vpnserver genkey            — сгенерировать общий ключ клиентов
 //	vpnserver clients ...       — управление клиентами (свой ключ у каждого)
+//	vpnserver ipv6 -enable [-relay]            — добавить IPv6 к текущей конфигурации
 //	vpnserver ports ...         — UDP-порты сервера (основной и запасные)
 //
 // Нужны права root (или CAP_NET_ADMIN): TUN, ip_forward, nf_tables.
@@ -27,6 +28,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "ipv6" {
+		os.Exit(ipv6Command(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "relay" {
 		os.Exit(relayCommand(os.Args[2:], os.Stdin, os.Stderr))
 	}

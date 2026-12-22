@@ -8,19 +8,19 @@
     "#1": {
       "0000": {
         "fixed": {
-          "file_version": "1.3.1.0",
-          "product_version": "1.3.1.0"
+          "file_version": "1.3.2.0",
+          "product_version": "1.3.2.0"
         },
         "info": {
           "0419": {
             "CompanyName": "masquevpn",
             "FileDescription": "masquevpn — VPN на MASQUE",
-            "FileVersion": "1.3.1",
+            "FileVersion": "1.3.2",
             "InternalName": "masquevpn",
             "LegalCopyright": "© 2026 soways11, MIT",
             "OriginalFilename": "masquevpn.exe",
             "ProductName": "masquevpn",
-            "ProductVersion": "1.3.1"
+            "ProductVersion": "1.3.2"
           }
         }
       }

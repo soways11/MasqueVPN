@@ -79,6 +79,13 @@ section "сеть"
 run ip -br addr
 run ip route
 run ip -6 route
+run ip -6 route get 2606:4700::1111
+run cat /proc/sys/net/ipv6/conf/all/forwarding
+if [ -f /etc/masquevpn/relay.json ]; then
+    run ip -6 rule show
+    run ip -6 route show table 7444
+    run nft list table inet masquevpn_relay
+fi
 run sh -c 'ip link show 2>&1 | grep -A1 -E "masquevpn|govpn"'
 run sh -c 'cat /proc/sys/net/ipv4/ip_forward'
 run sh -c 'nft list table inet masquevpn 2>&1 | head -40; nft list table inet govpn 2>/dev/null | head -5'

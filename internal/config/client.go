@@ -118,9 +118,8 @@ type Client struct {
 	// Packing — упаковка датаграмм (C2): агрегация, фрагментация, профиль.
 	Packing *Packing `json:"packing,omitempty"`
 
-	// DNSCover — фоновые DNS-запросы МИМО туннеля. При полном туннеле
-	// включены по умолчанию: иначе хост часами льёт объём на один адрес,
-	// не спрашивая имён, — дешёвый и устойчивый признак туннеля.
+	// DNSCover разрешает фоновые DNS-запросы вне полного туннеля
+	// только при явно заданном объекте dns_cover.
 	DNSCover *DNSCover `json:"dns_cover,omitempty"`
 
 	// Shaping — профиль маскировки трафика клиент→сервер.
@@ -160,7 +159,7 @@ type DNSCover struct {
 
 // DNSCoverEnabled сообщает, нужно ли прикрытие DNS.
 func (c *Client) DNSCoverEnabled() bool {
-	if c.DNSCover != nil && c.DNSCover.Disabled {
+	if c.DNSCover == nil || c.DNSCover.Disabled {
 		return false
 	}
 	// При раздельном туннеле DNS и так идёт мимо него — прикрывать нечего.

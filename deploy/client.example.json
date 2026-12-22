@@ -13,7 +13,6 @@
 
   "shaping": "cloud-gaming-up",
   "packing": { "window": "300us", "pace": "none" },
-  "dns_cover": { "mean_interval": "45s" },
   "cover_browsing": { "paths": ["/", "/index.html"], "mean_interval": "20s" },
   "rotation": { "every": "30m", "keep_address": true },
 

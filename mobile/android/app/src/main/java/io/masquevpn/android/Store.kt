@@ -83,7 +83,8 @@ object Store {
      */
     fun withSystemResolvers(ctx: Context, configJson: String): String {
         val cfg = JSONObject(configJson)
-        val cover = cfg.optJSONObject("dns_cover") ?: JSONObject()
+        // Автозаполнение для поиска адреса VPN не должно включать фоновые запросы.
+        val cover = cfg.optJSONObject("dns_cover") ?: JSONObject().put("disabled", true)
         if ((cover.optJSONArray("servers")?.length() ?: 0) > 0) return configJson
 
         val servers = systemResolvers(ctx)

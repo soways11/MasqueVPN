@@ -21,6 +21,7 @@
 #
 #       Без --ports новая установка берёт стандартный набор (занятые порты
 #       из него пропускаются), а обновление оставляет порты как были.
+#   --ipv6                  добавить пул IPv6, сохранив текущие пулы и ключи
 #   --upstream-quic ФАЙЛ    VPN-конфиг или ссылка выходного сервера (или "-")
 #   --direct-egress         убрать ранее настроенный выход через второй сервер
 #
@@ -38,6 +39,7 @@ COVER=""
 PORTS_ARG=""
 UPSTREAM_FILE=""
 EGRESS=keep
+IPV6=no
 DEFAULT_PORTS="443 8443 2053 2083 2087 2096"
 
 while [ $# -gt 0 ]; do
@@ -45,6 +47,7 @@ while [ $# -gt 0 ]; do
         --production) MODE="--production" ;;
         --cover) COVER="${2:-}"; shift ;;
         --ports) PORTS_ARG="${2:-}"; [ -n "$PORTS_ARG" ] || { echo "--ports: нужен список или default" >&2; exit 2; }; shift ;;
+        --ipv6) IPV6=yes ;;
         --upstream-quic)
             [ "$EGRESS" = keep ] && [ -n "${2:-}" ] || { echo "--upstream-quic: нужен файл; укажите один режим выхода" >&2; exit 2; }
             UPSTREAM_FILE="$2"; EGRESS=quic; shift ;;
@@ -245,6 +248,22 @@ else
     EGRESS_LINE="напрямую"
 fi
 
+# Внешний IPv6 нужен только на выходе. При обновлении без --ipv6
+# не меняем действующие пулы и не требуем маршрута IPv6.
+IPV6_LINE="оставить текущие настройки"
+IPV6_RELAY=false
+if [ "$IPV6" = yes ]; then
+    if [ -n "$RELAY_ARGS" ]; then IPV6_RELAY=true; fi
+    "$here/$BIN" ipv6 -config "$EXISTING_CFG" -relay="$IPV6_RELAY" -check ||
+        die "проверка IPv6 не прошла"
+    IPV6_LINE="включить IPv6, сохранить существующие пулы"
+    if [ "$IPV6_RELAY" = true ]; then
+        say "для IPv6 через QUIC сначала включите IPv6 на выходном сервере"
+    fi
+elif [ -z "$EXISTING_CFG" ]; then
+    IPV6_LINE="только IPv4 (для двойного стека добавьте --ipv6)"
+fi
+
 # ---------- A-запись ----------
 # Если домен не указывает сюда, Let's Encrypt откажет, а лимит на неудачные
 # проверки потратится. Лучше остановиться здесь.
@@ -349,6 +368,7 @@ cat <<EOF
   /etc/masquevpn/clients.json               реестр клиентов, первый клиент
 $ACME_LINE  /etc/systemd/system/masquevpn.service     служба, запуск при загрузке
   Выход VPN: $EGRESS_LINE
+  Пулы VPN:  $IPV6_LINE
 
   Порты:          $PORTS
   Сертификат:     $CERT_WHERE
@@ -452,10 +472,9 @@ if [ "$OWN_CERT" = "no" ]; then
 fi
 
 if [ -f /etc/masquevpn/server.json ]; then
-    say "конфигурация уже есть, не трогаю: /etc/masquevpn/server.json"
+    say "использую существующую конфигурацию: /etc/masquevpn/server.json"
     if [ "$PORT_MODE" != "keep" ]; then
-        # Порты — единственное, что правится в готовой конфигурации: их и
-        # просили. Правит сам сервер (разбором JSON, с проверкой и копией).
+        # Меняем порты только по явному запросу, с проверкой и копией.
         /usr/local/bin/vpnserver ports -config /etc/masquevpn/server.json -set "$PORTS_CSV" ||
             die "не удалось записать порты в /etc/masquevpn/server.json"
     fi
@@ -498,6 +517,11 @@ $TCP_BLOCK
 }
 EOF
     chmod 0600 /etc/masquevpn/server.json
+fi
+
+if [ "$IPV6" = yes ]; then
+    /usr/local/bin/vpnserver ipv6 -config /etc/masquevpn/server.json -relay="$IPV6_RELAY" -enable ||
+        die "не удалось включить IPv6"
 fi
 
 # ---------- профиль транспортных параметров ----------

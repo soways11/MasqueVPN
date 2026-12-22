@@ -3,10 +3,13 @@
 package netsetup
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
+	"time"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
@@ -26,7 +29,7 @@ const (
 // RelayRoutes installs policy routes for VPN ingress and marked replies.
 // The egress TUN stays unnumbered so an upstream lease can overlap the local
 // VPN pool without creating a conflicting local route.
-func RelayRoutes(ingress string, gateways []netip.Prefix) (func() error, error) {
+func RelayRoutes(ingress string, gateways []netip.Prefix, log *slog.Logger) (func() error, error) {
 	up, err := linkByName(RelayIface)
 	if err != nil {
 		return nil, err
@@ -100,7 +103,41 @@ func RelayRoutes(ingress string, gateways []netip.Prefix) (func() error, error) 
 			rules = append(rules, rule)
 		}
 	}
-	return cleanup, nil
+	// Сетевые службы могут удалить policy rules при обновлении сети,
+	// оставив маршруты и само QUIC-соединение в рабочем состоянии.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				restored := 0
+				for _, rule := range rules {
+					// RuleAdd использует NLM_F_EXCL. Существующее правило
+					// не меняется, в том числе при гонке с сетевой службой.
+					err := netlink.RuleAdd(rule)
+					if err == nil {
+						restored++
+					} else if !errors.Is(err, unix.EEXIST) {
+						log.Warn("восстановление правила QUIC-выхода", "err", err)
+					}
+				}
+				if restored > 0 {
+					log.Warn("восстановлены правила QUIC-выхода", "table", RelayTable, "count", restored)
+				}
+			}
+		}
+	}()
+	return func() error {
+		cancel()
+		<-done
+		return cleanup()
+	}, nil
 }
 
 // SetRelayLease replaces the guard and SNAT in one nftables transaction. No

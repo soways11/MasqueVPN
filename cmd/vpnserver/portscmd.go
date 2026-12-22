@@ -11,7 +11,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/soways11/masquevpn/internal/config"
 )
@@ -87,25 +86,8 @@ func portsCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vpnserver ports: %s: %v\n", *cfgPath, err)
 		return 1
 	}
-	// Проверяем результат целиком, как его прочтёт сервер, — до записи.
-	tmp := *cfgPath + ".new"
-	if err := os.WriteFile(tmp, out, 0o600); err != nil {
-		fmt.Fprintln(stderr, "vpnserver ports:", err)
-		return 1
-	}
-	if _, err := config.LoadServer(tmp); err != nil {
-		os.Remove(tmp)
-		fmt.Fprintln(stderr, "vpnserver ports: конфигурация после правки не проходит проверку, файл не тронут:", err)
-		return 1
-	}
-	backup := fmt.Sprintf("%s.bak.%d", *cfgPath, time.Now().Unix())
-	if err := os.WriteFile(backup, raw, 0o600); err != nil {
-		os.Remove(tmp)
-		fmt.Fprintln(stderr, "vpnserver ports:", err)
-		return 1
-	}
-	if err := os.Rename(tmp, *cfgPath); err != nil {
-		os.Remove(tmp)
+	backup, err := replaceServerConfig(*cfgPath, raw, out)
+	if err != nil {
 		fmt.Fprintln(stderr, "vpnserver ports:", err)
 		return 1
 	}
