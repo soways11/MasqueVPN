@@ -1,7 +1,11 @@
 #!/bin/sh
 # Установка сервера masquevpn.
 #
-#   sudo ./install.sh ВАШ.ДОМЕН почта@пример.рф [--production]
+#   sudo sh install.sh --production
+#   sudo sh install.sh ДОМЕН ПОЧТА --production
+#
+#       В терминале недостающие домен и почту скрипт запросит сам.
+#       При обновлении почта берётся из действующей конфигурации.
 #
 #       Свой сертификат: masquevpn занимает 443 и по UDP (туннель), и по TCP
 #       (проверка Let's Encrypt и обычный HTTPS). По умолчанию выдача идёт
@@ -21,7 +25,7 @@
 #
 #       Без --ports новая установка берёт стандартный набор (занятые порты
 #       из него пропускаются), а обновление оставляет порты как были.
-#   --ipv6                  добавить пул IPv6, сохранив текущие пулы и ключи
+#   IPv6 всегда включён. Для выхода в интернет нужен IPv6 на выходном VPS.
 #   --upstream-quic ФАЙЛ    VPN-конфиг или ссылка выходного сервера (или "-")
 #   --direct-egress         убрать ранее настроенный выход через второй сервер
 #
@@ -39,7 +43,6 @@ COVER=""
 PORTS_ARG=""
 UPSTREAM_FILE=""
 EGRESS=keep
-IPV6=no
 DEFAULT_PORTS="443 8443 2053 2083 2087 2096"
 
 while [ $# -gt 0 ]; do
@@ -47,7 +50,7 @@ while [ $# -gt 0 ]; do
         --production) MODE="--production" ;;
         --cover) COVER="${2:-}"; shift ;;
         --ports) PORTS_ARG="${2:-}"; [ -n "$PORTS_ARG" ] || { echo "--ports: нужен список или default" >&2; exit 2; }; shift ;;
-        --ipv6) IPV6=yes ;;
+        --ipv6) : ;; # совместимость с командами для 1.3.2
         --upstream-quic)
             [ "$EGRESS" = keep ] && [ -n "${2:-}" ] || { echo "--upstream-quic: нужен файл; укажите один режим выхода" >&2; exit 2; }
             UPSTREAM_FILE="$2"; EGRESS=quic; shift ;;
@@ -76,9 +79,6 @@ say() { echo "==> $*"; }
 here=$(cd "$(dirname "$0")" && pwd)
 self="sudo sh $here/install.sh"
 
-[ -n "$DOMAIN" ] || die "не задан домен.  Запуск: $self ВАШ.ДОМЕН почта@пример.рф [--production]
-     либо рядом с чужим веб-сервером:
-     $self ВАШ.ДОМЕН --cert /путь/fullchain.pem --key /путь/privkey.pem"
 [ "$(id -u)" = "0" ] || die "нужен root: $self ..."
 
 # Режим определяется тем, дали ли готовый сертификат.
@@ -89,7 +89,6 @@ if [ -n "$CERT" ] || [ -n "$KEY" ]; then
     [ -f "$KEY" ]  || die "нет файла ключа: $KEY"
 else
     OWN_CERT=no
-    [ -n "$EMAIL" ] || die "не задана почта (на неё Let's Encrypt шлёт письма об истечении)"
 fi
 
 # ---------- архитектура ----------
@@ -100,6 +99,52 @@ case "$(uname -m)" in
 esac
 [ -f "$here/$BIN" ] || die "рядом со скриптом нет $BIN"
 say "архитектура $(uname -m), беру $BIN"
+
+# Домен и почта попадут в JSON и в команды сервера. Проверяем также
+# аргументы командной строки. Канал с профилем --upstream-quic - не читаем.
+valid_domain() {
+    case "$1" in
+        ''|*[!a-zA-Z0-9.-]*|.*|*.|*..*|-*|*-|*.-*|*-.*) return 1 ;;
+    esac
+    printf '%s\n' "$1" | LC_ALL=C awk -F. '
+        NF < 2 || length($0) > 253 || $NF ~ /^[0-9]+$/ { exit 1 }
+        { for (i=1; i<=NF; i++) if (length($i)>63) exit 1 }
+    '
+}
+
+valid_email() {
+    case "$1" in
+        *@*@*|@*|.*|*.@*|*..*|*[!a-zA-Z0-9._+%@-]*) return 1 ;;
+        *@*) ;;
+        *) return 1 ;;
+    esac
+    valid_domain "${1#*@}" || return 1
+    case "$(printf '%s' "${1#*@}" | tr '[:upper:]' '[:lower:]')" in
+        example.com|example.org|example.net) return 1 ;;
+    esac
+}
+
+# В сценариях без терминала требуем недостающие аргументы явно.
+read_field() {
+    if [ -n "$1" ]; then
+        "$2" "$1" || die "$4"
+        printf '%s\n' "$1"
+        return
+    fi
+    [ -t 0 ] && [ "$UPSTREAM_FILE" != "-" ] || die "$4 Передайте значение в командной строке."
+    while :; do
+        printf '%s ' "$3" >&2
+        IFS= read -r value || die "ввод прерван"
+        if "$2" "$value"; then
+            printf '%s\n' "$value"
+            return
+        fi
+        printf '%s\n' "$4" >&2
+    done
+}
+
+DOMAIN=$(read_field "$DOMAIN" valid_domain "Введите домен VPN-сервера:" \
+    "Укажите домен без https://, порта и пути. Для международных имён используйте Punycode.")
 
 # ---------- порты ----------
 # Портов несколько: основной и запасные. Провайдеры режут UDP по номеру
@@ -188,6 +233,13 @@ else
     [ "$OWN_CERT" = "no" ] && say "TCP/443 свободен — возьму его для сертификата и обычного HTTPS"
 fi
 
+# Только при создании конфигурации ACME. На обновлении server.json
+# уже содержит настройки сертификата, новая почта туда не записывается.
+if [ "$OWN_CERT" = no ] && [ -z "$EXISTING_CFG" ]; then
+    EMAIL=$(read_field "$EMAIL" valid_email "Введите почту для Let's Encrypt:" \
+        "Укажите действующий адрес почты для Let's Encrypt. Адреса на example.com, example.org и example.net не подходят.")
+fi
+
 # ---------- QUIC-выход ----------
 RELAY_FILE=/etc/masquevpn/relay.json
 MIGRATION_FILE=/etc/masquevpn/.relay-migrated
@@ -248,28 +300,22 @@ else
     EGRESS_LINE="напрямую"
 fi
 
-# Внешний IPv6 нужен только на выходе. При обновлении без --ipv6
-# не меняем действующие пулы и не требуем маршрута IPv6.
-IPV6_LINE="оставить текущие настройки"
+# IPv6 обязателен при установке и обновлении. На входе достаточно
+# поддержки IPv6 в ядре, так как QUIC до второго VPS может идти по IPv4.
 IPV6_RELAY=false
-if [ "$IPV6" = yes ]; then
-    if [ -n "$RELAY_ARGS" ]; then IPV6_RELAY=true; fi
-    "$here/$BIN" ipv6 -config "$EXISTING_CFG" -relay="$IPV6_RELAY" -check ||
-        die "проверка IPv6 не прошла"
-    IPV6_LINE="включить IPv6, сохранить существующие пулы"
-    if [ "$IPV6_RELAY" = true ]; then
-        say "для IPv6 через QUIC сначала включите IPv6 на выходном сервере"
-    fi
-elif [ -z "$EXISTING_CFG" ]; then
-    IPV6_LINE="только IPv4 (для двойного стека добавьте --ipv6)"
+if [ -n "$RELAY_ARGS" ]; then
+    IPV6_RELAY=true
+    say "для IPv6 через QUIC сначала включите IPv6 на выходном сервере"
 fi
+"$here/$BIN" ipv6 -config "$EXISTING_CFG" -relay="$IPV6_RELAY" -check ||
+    die "проверка IPv6 не прошла"
 
 # ---------- A-запись ----------
 # Если домен не указывает сюда, Let's Encrypt откажет, а лимит на неудачные
 # проверки потратится. Лучше остановиться здесь.
 myip=""
 for u in https://api.ipify.org https://ifconfig.me/ip; do
-    myip=$(curl -fsS --max-time 10 "$u" 2>/dev/null) && break
+    myip=$(curl -4 -fsS --max-time 10 "$u" 2>/dev/null) && break
 done
 if [ -n "$myip" ]; then
     resolved=""
@@ -340,6 +386,9 @@ else
     ACME_LINE="  /var/lib/masquevpn/acme/                  ключ аккаунта и сертификаты
 "
 fi
+if [ -n "$EXISTING_CFG" ]; then
+    CERT_WHERE="настройки из $EXISTING_CFG сохраняются"
+fi
 # Файрвол на самой машине: если включён ufw или firewalld, порты надо
 # открыть, иначе запасные порты есть только на бумаге.
 FIREWALL=""
@@ -368,7 +417,7 @@ cat <<EOF
   /etc/masquevpn/clients.json               реестр клиентов, первый клиент
 $ACME_LINE  /etc/systemd/system/masquevpn.service     служба, запуск при загрузке
   Выход VPN: $EGRESS_LINE
-  Пулы VPN:  $IPV6_LINE
+  IPv6 VPN:  включён, существующие пулы сохраняются
 
   Порты:          $PORTS
   Сертификат:     $CERT_WHERE
@@ -452,7 +501,9 @@ else
 fi
 
 DIRECTORY=""
-if [ "$OWN_CERT" = "yes" ]; then
+if [ -n "$EXISTING_CFG" ]; then
+    say "сохраняю текущие настройки сертификата"
+elif [ "$OWN_CERT" = "yes" ]; then
     ACME_BLOCK=""
     say "сертификат из файлов: $CERT"
     say "обновление подхватывается без перезапуска — certbot можно не трогать"
@@ -463,7 +514,7 @@ elif [ "$MODE" != "--production" ]; then
 else
     say "режим PRODUCTION: настоящий Let's Encrypt"
 fi
-if [ "$OWN_CERT" = "no" ]; then
+if [ -z "$EXISTING_CFG" ] && [ "$OWN_CERT" = "no" ]; then
     ACME_BLOCK="  \"acme\": {
     \"domains\": [\"$DOMAIN\"],
     \"email\": \"$EMAIL\",$DIRECTORY
@@ -519,10 +570,8 @@ EOF
     chmod 0600 /etc/masquevpn/server.json
 fi
 
-if [ "$IPV6" = yes ]; then
-    /usr/local/bin/vpnserver ipv6 -config /etc/masquevpn/server.json -relay="$IPV6_RELAY" -enable ||
-        die "не удалось включить IPv6"
-fi
+/usr/local/bin/vpnserver ipv6 -config /etc/masquevpn/server.json -relay="$IPV6_RELAY" -enable ||
+    die "не удалось включить IPv6"
 
 # ---------- профиль транспортных параметров ----------
 # Легенда «Caddy»: транспортные параметры quic-go, согласованные с ServerHello,
@@ -664,8 +713,8 @@ echo "   порты UDP:     $PORT_LIST — откройте их и в файр
 echo "   доступ первого клиента: /etc/masquevpn/client-first.link (ссылка = ключ, не пересылайте открыто)"
 echo "   выход трафика VPN: $EGRESS_LINE"
 echo "   диагностика:   sudo sh $here/diag.sh"
-if [ "$OWN_CERT" = "no" ] && [ "$MODE" != "--production" ]; then
+if [ -z "$EXISTING_CFG" ] && [ "$OWN_CERT" = "no" ] && [ "$MODE" != "--production" ]; then
     echo
     echo "   Сейчас STAGING. Убедившись, что всё работает, повторите:"
-    echo "     sudo rm /etc/masquevpn/server.json && $self $DOMAIN $EMAIL --production"
+    echo "     sudo mv /etc/masquevpn/server.json /etc/masquevpn/server.json.staging && $self $DOMAIN --production"
 fi

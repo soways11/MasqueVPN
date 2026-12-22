@@ -2,27 +2,42 @@
 
 VPN на **MASQUE / CONNECT-IP (RFC 9484)** через HTTP/3 и QUIC. Клиенты для Windows, Linux и Android, сервер — Linux-VPS с `systemd`.
 
-## Установка на сервер — одна команда
+## Установка на сервер
 
-Нужны **root**, домен с A-записью на IP VPS и доступные UDP-порты. Все команды выполняются **непосредственно на сервере**. В примерах замените `ДОМЕН` и `email@example.com` своими данными.
-
-**Вариант 1. Свободный TCP/443** (обычный отдельный VPS). Установщик сам получает рабочий сертификат Let's Encrypt; тестовый этап не нужен:
+Нужны **root**, домен с A-записью на IP VPS, доступные UDP-порты и рабочий IPv6 на выходном VPS. На сервере скачайте и распакуйте свежий [архив VPS](https://github.com/soways11/MasqueVPN/releases/latest/download/masquevpn-vps.tar.gz).
 
 ```sh
-curl -fsSL https://github.com/soways11/MasqueVPN/releases/latest/download/masquevpn-vps.tar.gz | tar xz -C /tmp && MASQUEVPN_YES=1 sh /tmp/masquevpn-vps/install.sh ДОМЕН email@example.com --production && cat /etc/masquevpn/client-first.link
+workdir=$(mktemp -d) &&
+curl -fsSL https://github.com/soways11/MasqueVPN/releases/latest/download/masquevpn-vps.tar.gz -o "$workdir/vps.tar.gz" &&
+tar xzf "$workdir/vps.tar.gz" -C "$workdir" &&
+cd "$workdir/masquevpn-vps"
 ```
 
-**Вариант 2. TCP/443 занят nginx, x-ui или другим веб-сервером.** Используется уже имеющийся сертификат, а MasqueVPN слушает UDP. Укажите действительные пути к файлам:
+**Свободный TCP/443.** Для рабочего сертификата Let's Encrypt запустите
 
 ```sh
-curl -fsSL https://github.com/soways11/MasqueVPN/releases/latest/download/masquevpn-vps.tar.gz | tar xz -C /tmp && MASQUEVPN_YES=1 sh /tmp/masquevpn-vps/install.sh ДОМЕН --cert /etc/letsencrypt/live/ДОМЕН/fullchain.pem --key /etc/letsencrypt/live/ДОМЕН/privkey.pem && cat /etc/masquevpn/client-first.link
+sh install.sh --production
+```
+
+Установщик попросит домен, проверит порты и при первой установке запросит почту. Затем можно выбрать выход через второй VPS и подтвердить установку. Для одного UDP-порта добавьте `--ports 443`.
+
+**TCP/443 занят nginx или другим веб-сервером.** Укажите действительные пути к сертификату и ключу. Установщик запросит домен и пропустит вопрос о почте.
+
+```sh
+sh install.sh --cert /путь/fullchain.pem --key /путь/privkey.pem
+```
+
+**Автоматическая установка.** Задайте переменные `DOMAIN` и `EMAIL` заранее. Режим `MASQUEVPN_YES=1` пропускает выбор выхода и итоговое подтверждение. При обновлении существующий выход сохраняется.
+
+```sh
+MASQUEVPN_YES=1 sh install.sh "$DOMAIN" "$EMAIL" --production
 ```
 
 По умолчанию сервер использует UDP-порты **443, 8443, 2053, 2083, 2087, 2096** (занятые пропускаются). При необходимости можно добавить `--ports 8443,2053,2083` в параметры установки. Если у хостера есть внешний файрвол в панели управления, разрешите в нём выбранные UDP-порты. При работе рядом с чужим веб-сервером можно также задать `--cover http://127.0.0.1:8080`, если там доступен тот же сайт.
 
 ## Подключить клиент
 
-В конце команды выводится первая ссылка `masquevpn://…`. Скопируйте её и в [приложении для Windows, Linux или Android](https://github.com/soways11/MasqueVPN/releases/latest) выберите **«+» → «Вставить» → «Добавить»**.
+После первой установки выведите ссылку `masquevpn://…` командой `cat /etc/masquevpn/client-first.link`. Скопируйте её и в [приложении для Windows, Linux или Android](https://github.com/soways11/MasqueVPN/releases/latest) выберите **«+» → «Вставить» → «Добавить»**.
 
 Для дополнительного устройства создайте отдельную ссылку **на сервере** (замените `ДОМЕН`):
 
@@ -44,9 +59,8 @@ vpnserver clients add -config /etc/masquevpn/server.json -name Телефон -s
 
 ## IPv6 для клиентов
 
-Добавьте `--ipv6` к команде установки или обновления из пакета с поддержкой
-этого флага. По умолчанию новая установка выдаёт только IPv4, а обновление
-сохраняет существующие пулы. Для двух VPS сначала включите IPv6 на выходном
+Установщик включает IPv6 автоматически при установке и обновлении.
+Существующие пулы сохраняются. Для двух VPS сначала включите IPv6 на выходном
 сервере, затем на входном. Между ними достаточно QUIC по IPv4.
 
 На выходном VPS нужен рабочий маршрут IPv6 в интернет. Проверить его можно

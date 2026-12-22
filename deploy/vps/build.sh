@@ -7,7 +7,7 @@
 # неё — «dev».
 #
 # Дальше:  scp masquevpn-vps.tar.gz root@СЕРВЕР:/tmp/
-#          ssh root@СЕРВЕР 'cd /tmp && tar xzf masquevpn-vps.tar.gz && cd masquevpn-vps && sh install.sh ДОМЕН почта'
+#          ssh root@СЕРВЕР 'cd /tmp && tar xzf masquevpn-vps.tar.gz && cd masquevpn-vps && sh install.sh --production'
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)

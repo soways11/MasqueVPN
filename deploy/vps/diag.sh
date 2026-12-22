@@ -17,7 +17,9 @@ section() { printf '\n==== %s ====\n' "$1" >> "$OUT"; }
 # Домен нужен почти всем проверкам. В режиме ACME он записан в конфигурации,
 # а когда сертификат берётся из файлов — только в самом сертификате.
 domain_of() {
-    d=$(sed -n 's/.*"domains": *\["\([^"]*\)".*/\1/p' /etc/masquevpn/server.json 2>/dev/null)
+    # После добавления pool6 массив domains может занимать несколько строк.
+    d=$(tr '\n' ' ' </etc/masquevpn/server.json 2>/dev/null |
+        sed -n 's/.*"domains":[[:space:]]*\[[[:space:]]*"\([a-zA-Z0-9.-]*\)".*/\1/p')
     if [ -z "$d" ]; then
         c=$(sed -n 's/.*"cert_file": *"\([^"]*\)".*/\1/p' /etc/masquevpn/server.json 2>/dev/null)
         [ -n "$c" ] && d=$(openssl x509 -in "$c" -noout -subject 2>/dev/null |
@@ -115,7 +117,7 @@ run sh -c 'd="'"$DOMAIN"'";
 
 section "DNS: как сервер видит свой домен"
 run sh -c 'getent ahostsv4 "'"$DOMAIN"'" 2>&1 | head -3'
-run sh -c 'curl -fsS --max-time 10 https://api.ipify.org 2>&1; echo'
+run sh -c 'curl -4 -fsS --max-time 10 https://api.ipify.org 2>&1; echo'
 
 echo "готово: $OUT"
 echo
