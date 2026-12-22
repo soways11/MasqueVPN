@@ -3,6 +3,7 @@ package clients
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"sync"
@@ -36,14 +37,17 @@ type Usage struct {
 }
 
 type usageFile struct {
-	Version int     `json:"version"`
-	Usage   []Usage `json:"usage"`
+	Daily   map[string]int64 `json:"daily,omitempty"`
+	Version int              `json:"version"`
+	Usage   []Usage          `json:"usage"`
 }
 
 // Accountant считает расход и отвечает на вопрос «клиенту ещё можно?».
 type Accountant struct {
-	path  string
-	store Store
+	saveMu sync.Mutex
+	daily  map[string]int64
+	path   string
+	store  Store
 
 	mu    sync.Mutex
 	byID  map[string]*Usage
@@ -56,7 +60,7 @@ type Accountant struct {
 // расход считается только в памяти и теряется при перезапуске (годится для
 // тестов, но не для квот: квота без сохранения обнуляется перезапуском).
 func NewAccountant(path string, store Store) (*Accountant, error) {
-	a := &Accountant{path: path, store: store, byID: map[string]*Usage{}, now: time.Now}
+	a := &Accountant{daily: make(map[string]int64), path: path, store: store, byID: map[string]*Usage{}, now: time.Now}
 	if path == "" {
 		return a, nil
 	}
@@ -71,6 +75,7 @@ func NewAccountant(path string, store Store) (*Accountant, error) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return nil, fmt.Errorf("clients: %s: %w", path, err)
 	}
+	maps.Copy(a.daily, f.Daily)
 	for i := range f.Usage {
 		u := f.Usage[i]
 		a.byID[u.ID] = &u
@@ -123,6 +128,16 @@ func (a *Accountant) Account(id string, n int64) {
 	u.Bytes += n
 	u.Total += n
 	u.LastSeen = a.now().UTC().Truncate(time.Second)
+	day := u.LastSeen.Format(time.DateOnly)
+	if _, ok := a.daily[day]; !ok {
+		cutoff := u.LastSeen.AddDate(0, 0, -61).Format(time.DateOnly)
+		for k := range a.daily {
+			if k < cutoff {
+				delete(a.daily, k)
+			}
+		}
+	}
+	a.daily[day] += n
 	a.dirty = true
 }
 
@@ -221,7 +236,7 @@ func (a *Accountant) Admit(id string, live int) error {
 	if !ok {
 		return &ErrUnknown{ID: id}
 	}
-	if c.Disabled {
+	if c.Blocked(a.now()) {
 		return &ErrDisabled{ID: id}
 	}
 	if c.MaxSessions > 0 && live >= c.MaxSessions {
@@ -266,8 +281,16 @@ func (a *Accountant) OverQuota() []string {
 	return out
 }
 
+func (a *Accountant) Daily() map[string]int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return maps.Clone(a.daily)
+}
+
 // Save записывает расход на диск, если он менялся.
 func (a *Accountant) Save() error {
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
 	if a.path == "" {
 		return nil
 	}
@@ -280,11 +303,12 @@ func (a *Accountant) Save() error {
 	for _, u := range a.byID {
 		list = append(list, *u)
 	}
+	daily := maps.Clone(a.daily)
 	a.dirty = false
 	a.mu.Unlock()
 
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
-	raw, err := json.MarshalIndent(usageFile{Version: fileVersion, Usage: list}, "", "  ")
+	raw, err := json.MarshalIndent(usageFile{Version: fileVersion, Usage: list, Daily: daily}, "", "  ")
 	if err != nil {
 		return err
 	}

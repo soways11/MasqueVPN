@@ -115,12 +115,13 @@ func TestQUICRelayForwardsVPNPackets(t *testing.T) {
 		t.Fatalf("UDP echo: %q", got)
 	}
 
-	// Имитируем потерю policy rules без остановки туннеля и без перезапуска VPN.
+	// Имитируем потерю маршрутов и policy rules без остановки туннеля и без перезапуска VPN.
 	families := []string{"-4"}
 	if ipv6 {
 		families = append(families, "-6")
 	}
 	for _, family := range families {
+		mustNS(t, nsSrv, "ip", family, "route", "flush", "table", "7444")
 		for range 2 {
 			mustNS(t, nsSrv, "ip", family, "rule", "del", "priority", "7438", "table", "7444")
 		}

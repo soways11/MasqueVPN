@@ -7,10 +7,12 @@
 # Секретов не собирает: ключи клиентов, содержимое clients.json и кэш ACME
 # сюда не попадают — только имена, состояния и числа.
 set -u
+umask 077
 
 here=$(cd "$(dirname "$0")" && pwd)
 OUT="$here/diag.log"
 : > "$OUT"
+chmod 0600 "$OUT"
 
 section() { printf '\n==== %s ====\n' "$1" >> "$OUT"; }
 

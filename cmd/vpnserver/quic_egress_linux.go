@@ -19,7 +19,7 @@ import (
 	"github.com/soways11/masquevpn/internal/tunnel"
 )
 
-func startQUICEgress(ctx context.Context, cfg *config.Client, ingress tun.Device, gateways []netip.Prefix, log *slog.Logger) (<-chan error, func(), error) {
+func startQUICEgress(ctx context.Context, cfg *config.Client, ingress tun.Device, gateways []netip.Prefix, log *slog.Logger, state *controlState) (<-chan error, func(), error) {
 	upstream, err := client.NewDialer(cfg, client.Options{Logger: log})
 	if err != nil {
 		return nil, nil, err
@@ -90,6 +90,8 @@ func startQUICEgress(ctx context.Context, cfg *config.Client, ingress tun.Device
 					report(err)
 					return
 				}
+				state.upstream.Store(sess)
+				defer state.upstream.Store(nil)
 				log.Info("QUIC-выход подключён", "server", cfg.Server, "addresses", sess.Prefixes())
 				if err := tunnel.RunClient(ctx, dev, sess, tunnel.ClientOptions{Logger: log}); ctx.Err() == nil {
 					if err == nil {

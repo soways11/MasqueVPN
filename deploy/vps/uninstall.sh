@@ -24,6 +24,13 @@ for svc in masquevpn govpn; do
     fi
 done
 
+systemctl disable --now masquevpn-backup.timer >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/masquevpn-backup.service /etc/systemd/system/masquevpn-backup.timer
+systemctl daemon-reload
+if [ "$(readlink /usr/local/bin/panel-masquevpn || true)" = /usr/local/bin/vpnserver ]; then
+    rm -f /usr/local/bin/panel-masquevpn
+fi
+rm -f /usr/local/lib/masquevpn/diag.sh /usr/local/lib/masquevpn/uninstall.sh
 rm -f /usr/local/bin/vpnserver
 say "бинарник и служба удалены"
 

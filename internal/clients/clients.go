@@ -48,6 +48,7 @@ const KeyLen = 32
 
 // Client — запись о клиенте.
 type Client struct {
+	Expires *time.Time `json:"expires,omitempty"`
 	// ID — псевдоним, 16 шестнадцатеричных цифр (8 байт). Выдаётся сервером
 	// при создании и едет в каждом токене открытым текстом.
 	ID string `json:"id"`
@@ -89,6 +90,10 @@ func (s Secret) String() string {
 
 // Bytes декодирует ключ.
 func (s Secret) Bytes() ([]byte, error) { return decodeKey(string(s)) }
+
+func (c Client) Blocked(now time.Time) bool {
+	return c.Disabled || (c.Expires != nil && !now.Before(*c.Expires))
+}
 
 func (c *Client) validate() error {
 	if len(c.ID) != IDLen*2 {
@@ -137,10 +142,10 @@ type Store interface {
 type Registry struct {
 	path string
 
-	mu      sync.RWMutex
-	byID    map[string]Client
-	modTime time.Time
-	size    int64
+	reloadMu sync.Mutex
+	mu       sync.RWMutex
+	byID     map[string]Client
+	stamp    os.FileInfo
 }
 
 var _ Store = (*Registry)(nil)
@@ -173,7 +178,7 @@ func (r *Registry) reload(initial bool) error {
 		return err
 	}
 	r.mu.RLock()
-	same := st.ModTime().Equal(r.modTime) && st.Size() == r.size
+	same := r.stamp != nil && os.SameFile(st, r.stamp) && st.ModTime().Equal(r.stamp.ModTime()) && st.Size() == r.stamp.Size()
 	r.mu.RUnlock()
 	if same && !initial {
 		return nil
@@ -205,8 +210,7 @@ func (r *Registry) reload(initial bool) error {
 	}
 	r.mu.Lock()
 	r.byID = byID
-	r.modTime = st.ModTime()
-	r.size = st.Size()
+	r.stamp = st
 	r.mu.Unlock()
 	return nil
 }
@@ -216,30 +220,28 @@ func (r *Registry) reload(initial bool) error {
 // нужно закрыть, иначе отзыв не отзыв: токен проверяется один раз, при
 // подключении, и уже открытая сессия живёт сколько угодно долго.
 func (r *Registry) Reload() (revoked []string, err error) {
-	before := r.allowedSet()
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	// Снимки неизменяемы: mutate и reload заменяют карту целиком.
+	r.mu.RLock()
+	before, stamp := r.byID, r.stamp
+	r.mu.RUnlock()
 	if err := r.reload(false); err != nil {
 		return nil, err
 	}
-	after := r.allowedSet()
-	for id := range before {
-		if !after[id] {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if stamp == r.stamp {
+		return nil, nil
+	}
+	for id, prev := range before {
+		cur, ok := r.byID[id]
+		if !prev.Disabled && (!ok || cur.Disabled || prev.Key != cur.Key) {
 			revoked = append(revoked, id)
 		}
 	}
 	sort.Strings(revoked)
 	return revoked, nil
-}
-
-func (r *Registry) allowedSet() map[string]bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	m := make(map[string]bool, len(r.byID))
-	for id, c := range r.byID {
-		if !c.Disabled {
-			m[id] = true
-		}
-	}
-	return m
 }
 
 // Lookup находит клиента по псевдониму.
@@ -429,7 +431,7 @@ func (r *Registry) mutate(fn func(map[string]Client) error) error {
 	}
 	r.byID = m
 	if st, err := os.Stat(r.path); err == nil {
-		r.modTime, r.size = st.ModTime(), st.Size()
+		r.stamp = st
 	}
 	return nil
 }

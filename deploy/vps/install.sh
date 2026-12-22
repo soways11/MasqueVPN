@@ -81,6 +81,11 @@ self="sudo sh $here/install.sh"
 
 [ "$(id -u)" = "0" ] || die "нужен root: $self ..."
 
+PANEL=/usr/local/bin/panel-masquevpn
+if [ -e "$PANEL" ] || [ -L "$PANEL" ]; then
+    [ "$(readlink "$PANEL" || true)" = /usr/local/bin/vpnserver ] || die "$PANEL уже занят другой программой"
+fi
+
 # Режим определяется тем, дали ли готовый сертификат.
 if [ -n "$CERT" ] || [ -n "$KEY" ]; then
     OWN_CERT=yes
@@ -155,6 +160,11 @@ for c in /etc/masquevpn/server.json /etc/govpn/server.json; do
     if [ -f "$c" ]; then EXISTING_CFG="$c"; break; fi
 done
 
+# При обновлении берём режим TLS из действующей конфигурации.
+if [ -n "$EXISTING_CFG" ] && [ "$OWN_CERT" = no ] && "$here/$BIN" panel file-tls "$EXISTING_CFG"; then
+    OWN_CERT=yes
+fi
+
 # PORT_MODE: set — задано явно списком, default — стандартный набор (явно или
 # на новой установке), keep — обновление без --ports, порты как в конфигурации.
 if [ -n "$PORTS_ARG" ]; then
@@ -218,13 +228,13 @@ if [ -n "$tcp_443" ] && [ "$tcp_443" != "vpnserver" ]; then
     if [ "$OWN_CERT" = "no" ]; then
         echo "TCP/443 занят:" >&2
         ss -lntp 2>/dev/null | grep -E "[:.]443 " >&2 || true
-        die "там уже чужой веб-сервер ($tcp_443), и проверку Let's Encrypt провести нечем.
-     Два выхода:
-       1) оставить его и дать masquevpn готовый сертификат (тот же, что у него):
-            $self $DOMAIN --cert /etc/letsencrypt/live/$DOMAIN/fullchain.pem \\
-                  --key  /etc/letsencrypt/live/$DOMAIN/privkey.pem
-          masquevpn возьмёт только UDP, TCP останется за ним;
-       2) освободить TCP/443 и ставить с выдачей сертификата."
+        if [ "$tcp_443" = nginx ]; then
+            echo "Пути из nginx (выберите пару для $DOMAIN):" >&2
+            nginx -T 2>/dev/null | grep -E '^[[:space:]]*(server_name|ssl_certificate|ssl_certificate_key)[[:space:]]' >&2 || true
+        fi
+        die "для своего Let's Encrypt нужен свободный TCP/443. Чтобы оставить веб-сервер и взять только UDP,
+     укажите существующие файлы сертификата и ключа домена:
+     $self $DOMAIN --cert /путь/fullchain.pem --key /путь/privkey.pem --ports $PORTS_CSV"
     fi
     say "TCP/443 занят чужим веб-сервером ($tcp_443) — беру только UDP, сертификат из файлов"
     TCP_BUSY=yes
@@ -346,7 +356,7 @@ fi
 # по TCP одно, по QUIC другое. Для того, кто ищет туннели, это готовый
 # признак. Поэтому в этом режиме masquevpn должен показывать тот же сайт, а взять
 # его можно только с локального порта: тот, что на 443, занят TLS соседа.
-if [ "$OWN_CERT" = "yes" ] && [ -z "$COVER" ]; then
+if [ "$OWN_CERT" = "yes" ] && [ -z "$COVER" ] && [ -z "$EXISTING_CFG" ]; then
     if ss -lnt 2>/dev/null | grep -qE "127\.0\.0\.1:8080 "; then
         COVER="http://127.0.0.1:8080"
         say "нашёл сайт на 127.0.0.1:8080 — он и будет прикрытием"
@@ -413,6 +423,7 @@ cat <<EOF
 Проверки пройдены. Будет сделано:
 
   /usr/local/bin/vpnserver              бинарник сервера
+  /usr/local/bin/panel-masquevpn         управление сервером и клиентами
   /etc/masquevpn/server.json                конфигурация (домен $DOMAIN, порты $PORT_LIST)
   /etc/masquevpn/clients.json               реестр клиентов, первый клиент
 $ACME_LINE  /etc/systemd/system/masquevpn.service     служба, запуск при загрузке
@@ -471,6 +482,9 @@ fi
 
 say "ставлю бинарник в /usr/local/bin/vpnserver"
 install -m 0755 "$here/$BIN" /usr/local/bin/vpnserver
+if [ ! -L "$PANEL" ]; then ln -s /usr/local/bin/vpnserver "$PANEL"; fi
+install -d -m 0755 /usr/local/lib/masquevpn
+install -m 0755 "$here/diag.sh" "$here/uninstall.sh" /usr/local/lib/masquevpn/
 mkdir -p /etc/masquevpn /var/lib/masquevpn
 chmod 0700 /etc/masquevpn /var/lib/masquevpn
 case "$EGRESS" in
@@ -653,6 +667,8 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+RuntimeDirectory=masquevpn
+RuntimeDirectoryMode=0700
 ExecStart=/usr/local/bin/vpnserver -config /etc/masquevpn/server.json${RELAY_ARGS:+ $RELAY_ARGS}
 Restart=on-failure
 RestartSec=2
@@ -661,44 +677,39 @@ NoNewPrivileges=yes
 [Install]
 WantedBy=multi-user.target
 EOF
+cat > /etc/systemd/system/masquevpn-backup.service <<'EOF'
+[Unit]
+Description=MasqueVPN daily backup
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/local/bin/panel-masquevpn backup
+EOF
+cat > /etc/systemd/system/masquevpn-backup.timer <<'EOF'
+[Unit]
+Description=MasqueVPN daily backup
+[Timer]
+OnCalendar=daily
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
 systemctl daemon-reload
 systemctl enable masquevpn >/dev/null 2>&1 || true
 systemctl restart masquevpn
 
-# ---------- ждём сертификат ----------
-if [ "$OWN_CERT" = "yes" ]; then
-    say "проверяю, что служба держится (15 секунд)"
-    sleep 5
-    systemctl is-active --quiet masquevpn || {
-        echo "--- журнал ---" >&2
-        journalctl -u masquevpn --since "-2 min" --no-pager >&2 || true
-        die "служба остановилась"
-    }
-    sleep 10
-    systemctl is-active --quiet masquevpn || {
-        echo "--- журнал ---" >&2
-        journalctl -u masquevpn --since "-2 min" --no-pager >&2 || true
-        die "служба остановилась не сразу — смотрите журнал выше"
-    }
-    say "служба работает"
-    i=90
-else
-say "жду, пока сервер поднимется и возьмёт сертификат (до 90 секунд)"
+# ---------- ждём сертификат именно от работающего процесса ----------
+say "жду подтверждения TLS от службы (до 90 секунд)"
 i=0
-fi
-while [ $i -lt 90 ]; do
-    if journalctl -u masquevpn --since "-2 min" 2>/dev/null | grep -q "сертификат получен"; then
-        say "сертификат получен"
-        break
+while ! "$PANEL" ready >/dev/null; do
+    if ! systemctl is-active --quiet masquevpn || [ "$i" -ge 90 ]; then
+        journalctl -u masquevpn -n 25 --no-pager >&2 || true
+        die "служба не подтвердила готовность TLS. Проверьте DNS, TCP/443 и сертификат через panel-masquevpn → 5."
     fi
-    if ! systemctl is-active --quiet masquevpn; then
-        echo "--- журнал ---" >&2
-        journalctl -u masquevpn --since "-2 min" --no-pager >&2 || true
-        die "служба остановилась"
-    fi
-    i=$((i + 3))
     sleep 3
+    i=$((i + 3))
 done
+say "сертификат получен"
 
 if [ "$MIGRATE_PROXY" = yes ]; then
     touch "$MIGRATION_FILE"
@@ -706,11 +717,15 @@ fi
 
 echo
 say "готово. Что дальше:"
+echo "   панель:        sudo panel-masquevpn"
 echo "   журнал:        journalctl -u masquevpn -f"
 echo "   клиенты:       vpnserver clients list -config /etc/masquevpn/server.json"
 echo "   новый клиент:  vpnserver clients add -config /etc/masquevpn/server.json -name ИМЯ -server $DOMAIN:$FIRST_PORT -out /root/ИМЯ.json"
 echo "   порты UDP:     $PORT_LIST — откройте их и в файрволе хостинга (панель провайдера), если он есть"
-echo "   доступ первого клиента: /etc/masquevpn/client-first.link (ссылка = ключ, не пересылайте открыто)"
+if [ -s /etc/masquevpn/client-first.link ]; then
+    echo "   исходная ссылка первого клиента: /etc/masquevpn/client-first.link (содержит ключ)"
+fi
+echo "   актуальная ссылка клиента: panel-masquevpn → 1 → 4 (выберите клиента по номеру)"
 echo "   выход трафика VPN: $EGRESS_LINE"
 echo "   диагностика:   sudo sh $here/diag.sh"
 if [ -z "$EXISTING_CFG" ] && [ "$OWN_CERT" = "no" ] && [ "$MODE" != "--production" ]; then

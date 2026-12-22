@@ -18,6 +18,15 @@ case "$(uname -m)" in
     aarch64) bin=./vpnserver-arm64 ;;
 esac
 printf '{"server":"exit.test:443","auth_key":"%s"}\n' "$("$bin" genkey)" >/tmp/relay.json
+# В контейнере нет systemd. Эмулируем только ответ на ready.
+mv "$bin" /tmp/real-vpnserver
+cat > "$bin" <<'STUB'
+#!/bin/sh
+if [ "$*" = "ready" ]; then test ! -f /tmp/no-cert; exit $?; fi
+if [ "$(basename "$0")" = panel-masquevpn ]; then set -- panel "$@"; fi
+exec /tmp/real-vpnserver "$@"
+STUB
+chmod +x "$bin"
 cfg=/etc/masquevpn/server.json
 trap 'tail -30 /tmp/result' ERR
 
@@ -57,6 +66,45 @@ grep -Fq '"email": "admin+vpn@vpn.test"' "$cfg"
 sha256sum "$cfg" >>/tmp/keys
 MASQUEVPN_YES=1 sh install.sh vpn.test --ipv6 --production </dev/null >/tmp/result 2>&1
 sha256sum -c /tmp/keys
+
+test -L /usr/local/bin/panel-masquevpn
+test -x /usr/local/lib/masquevpn/diag.sh
+test -f /etc/systemd/system/masquevpn-backup.timer
+panel-masquevpn version | grep -q panel-masquevpn
+printf '1\n4\n1\nда\n0\n' | panel-masquevpn > /tmp/secret-output
+grep -Fq "$(cat /etc/masquevpn/client-first.link)" /tmp/secret-output
+panel-masquevpn backup >/dev/null
+test "$(stat -c '%a' /var/lib/masquevpn/backups/daily-*.json)" = 600
+# Изменения с остановленной службой, восстановление и откат при отказе запуска.
+cp /usr/local/bin/systemctl /tmp/fake-systemctl
+cat > /usr/local/bin/systemctl <<'MOCK'
+#!/bin/sh
+if [ "$1" = is-active ]; then
+    if [ -f /tmp/fail-restart ]; then echo active; exit 0; fi
+    echo inactive; exit 3
+fi
+if [ "$1" = restart ]; then exit 1; fi
+exit 0
+MOCK
+printf '1\n3\nnew-device\nn\n1\n8\n2\n42MB\n1\n1\n9\n2\n2030-01-01\n0\n' | panel-masquevpn >/tmp/panel
+grep -q 'new-device' /etc/masquevpn/clients.json
+grep -q '2030-01-01' /etc/masquevpn/clients.json
+grep -q 'month' /etc/masquevpn/clients.json
+printf '3\n1\n8443,443\nда\n0\n' | panel-masquevpn >/tmp/panel
+test "$(vpnserver ports -config "$cfg")" = '8443 443'
+printf '9\n4\n%s\nда\n0\n' "$(ls /var/lib/masquevpn/backups/daily-*.json)" | panel-masquevpn >/tmp/panel
+sha256sum -c /tmp/keys
+touch /tmp/fail-restart
+printf '3\n1\n8443\nда\n0\n' | panel-masquevpn >/tmp/panel
+grep -q 'откат' /tmp/panel
+sha256sum -c /tmp/keys
+cp /tmp/fake-systemctl /usr/local/bin/systemctl
+echo 'OK: управление клиентами, порты, восстановление и откат'
+touch /tmp/no-cert
+if MASQUEVPN_YES=1 sh install.sh vpn.test --production </dev/null >/tmp/result 2>&1; then exit 1; fi
+grep -q 'не подтвердила готовность TLS' /tmp/result
+if grep -q 'готово. Что дальше' /tmp/result; then exit 1; fi
+echo 'OK: панель, ссылка, резервная копия, ошибка TLS'
 
 # С готовым сертификатом запрашивается только домен. Проверяем отмену.
 mv /etc/masquevpn /tmp/old-config

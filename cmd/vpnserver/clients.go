@@ -93,7 +93,17 @@ func watchClients(h *masque.Handler, reg *clients.Registry, acc *clients.Account
 			case <-stop:
 				return
 			case <-t.C:
-				for _, id := range acc.OverQuota() {
+				// Проверяем только подключённых, без сортировки всего реестра.
+				for id := range h.ActiveClients() {
+					c, ok := reg.Lookup(id)
+					if !ok || c.Blocked(time.Now()) {
+						h.CloseClient(id)
+						log.Info("доступ клиента закрыт", "клиент", id)
+						continue
+					}
+					if c.Quota <= 0 || acc.Usage(id).Bytes < c.Quota {
+						continue
+					}
 					if n := h.CloseClient(id); n > 0 {
 						u := acc.Usage(id)
 						log.Info("квота исчерпана, сессии закрыты",

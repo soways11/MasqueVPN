@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -379,7 +380,7 @@ func minimalClientJSON(c *config.Client) map[string]any {
 }
 
 func accessWord(c clients.Client) string {
-	if c.Disabled {
+	if c.Blocked(time.Now()) {
 		return "закрыт"
 	}
 	return "открыт"
@@ -467,5 +468,9 @@ func parseSize(s string) (int64, error) {
 	if v < 0 {
 		return 0, errors.New("размер отрицательный")
 	}
-	return int64(v * float64(mult)), nil
+	n := v * float64(mult)
+	if math.IsNaN(n) || n >= float64(math.MaxInt64) || n > 0 && n < 1 {
+		return 0, errors.New("недопустимый размер")
+	}
+	return int64(n), nil
 }

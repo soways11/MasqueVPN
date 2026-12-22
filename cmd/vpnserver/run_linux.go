@@ -273,7 +273,7 @@ func profileName(cfg *config.Server, p *fingerprint.ServerProfile) string {
 	}
 }
 
-func run(ctx context.Context, cfg *config.Server, log *slog.Logger, relay *config.Client) error {
+func run(ctx context.Context, cfg *config.Server, log *slog.Logger, relay *config.Client, managed bool) error {
 	ctx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	tlsQUIC, tlsTCP, acmeMgr, host, err := certificates(cfg, log)
@@ -292,7 +292,7 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, relay *confi
 		// иначе он остался бы чёрным ходом для отозванных.
 		authOpts.Keys = func(id string) ([]byte, bool) {
 			c, ok := registry.Lookup(id)
-			if !ok || c.Disabled {
+			if !ok || c.Blocked(time.Now()) {
 				return nil, false
 			}
 			k, err := c.Key.Bytes()
@@ -401,6 +401,7 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, relay *confi
 	}
 
 	var quicDone <-chan error
+	var runtimeState controlState
 	if _, err := net.InterfaceByName(netsetup.RelayIface); err != nil {
 		if err := netsetup.ClearRelayRouting(); err != nil {
 			return fmt.Errorf("очистка прежней QUIC-маршрутизации: %w", err)
@@ -409,7 +410,7 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, relay *confi
 		return fmt.Errorf("интерфейс QUIC-выхода %s уже используется", netsetup.RelayIface)
 	}
 	if relay != nil {
-		done, stop, err := startQUICEgress(ctx, relay, dev, gwAddrs, log)
+		done, stop, err := startQUICEgress(ctx, relay, dev, gwAddrs, log, &runtimeState)
 		if err != nil {
 			return fmt.Errorf("QUIC-выход: %w", err)
 		}
@@ -544,6 +545,19 @@ func run(ctx context.Context, cfg *config.Server, log *slog.Logger, relay *confi
 			defer pc.Close()
 			srvDone <- masque.ServeUDP(srv, pc, cidLen)
 		}()
+	}
+	if managed {
+		runtimeState.handler = h
+		runtimeState.registry = registry
+		runtimeState.account = accountant
+		runtimeState.acme = acmeMgr
+		runtimeState.tls = tlsQUIC
+		stopControl, err := runtimeState.listen(panelSocket)
+		if err != nil {
+			log.Warn("локальная панель недоступна", "err", err)
+		} else {
+			defer stopControl()
+		}
 	}
 	ports, _ := cfg.UDPPorts()
 	log.Info("сервер запущен", "version", version.Version, "listen", cfg.Listen, "udp_ports", ports, "tun", dev.Name(), "gateway", gwAddrs,

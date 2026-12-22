@@ -200,3 +200,18 @@ func (h *Handler) accountLoop(c *Conn, clientID string) func() {
 		<-done
 	}
 }
+
+// ActiveClients возвращает только открытые, не отозванные сессии.
+func (h *Handler) ActiveClients() map[string]int {
+	h.live.mu.Lock()
+	defer h.live.mu.Unlock()
+	counts := make(map[string]int, len(h.live.byID))
+	for id, slots := range h.live.byID {
+		for slot := range slots {
+			if !slot.revoked && slot.conn != nil {
+				counts[id]++
+			}
+		}
+	}
+	return counts
+}

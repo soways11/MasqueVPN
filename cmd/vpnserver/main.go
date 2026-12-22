@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/soways11/masquevpn/internal/config"
@@ -28,6 +29,12 @@ import (
 )
 
 func main() {
+	if filepath.Base(os.Args[0]) == "panel-masquevpn" {
+		os.Exit(panelCommand(os.Args[1:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "panel" {
+		os.Exit(panelCommand(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "ipv6" {
 		os.Exit(ipv6Command(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -82,7 +89,7 @@ func main() {
 	log := logx.New(cfg.LogLevel)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg, log, relay); err != nil && !errors.Is(err, context.Canceled) {
+	if err := run(ctx, cfg, log, relay, *cfgPath == config.EtcDir+"/server.json" && os.Geteuid() == 0); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("сервер остановлен с ошибкой", "err", err)
 		os.Exit(1)
 	}

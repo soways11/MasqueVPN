@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/google/nftables"
@@ -117,14 +118,14 @@ func RelayRoutes(ingress string, gateways []netip.Prefix, log *slog.Logger) (fun
 				return
 			case <-ticker.C:
 				restored := 0
-				for _, rule := range rules {
-					// RuleAdd использует NLM_F_EXCL. Существующее правило
-					// не меняется, в том числе при гонке с сетевой службой.
-					err := netlink.RuleAdd(rule)
-					if err == nil {
-						restored++
-					} else if !errors.Is(err, unix.EEXIST) {
-						log.Warn("восстановление правила QUIC-выхода", "err", err)
+				for _, family := range []int{netlink.FAMILY_V4, netlink.FAMILY_V6} {
+					if !slices.ContainsFunc(routes, func(r *netlink.Route) bool { return r.Family == family }) {
+						continue
+					}
+					n, err := repairRelayFamily(family, routes, rules)
+					restored += n
+					if err != nil {
+						log.Warn("восстановление маршрутизации QUIC-выхода", "family", family, "err", err)
 					}
 				}
 				if restored > 0 {
@@ -138,6 +139,57 @@ func RelayRoutes(ingress string, gateways []netip.Prefix, log *slog.Logger) (fun
 		<-done
 		return cleanup()
 	}, nil
+}
+
+// Read each family once. Use exclusive adds so concurrent network changes
+// are never overwritten, even if a rule appears between the dump and add.
+func repairRelayFamily(family int, routes []*netlink.Route, rules []*netlink.Rule) (int, error) {
+	existing, err := netlink.RouteListFiltered(family, &netlink.Route{Table: RelayTable}, netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range existing {
+		if r.Protocol != relayProtocol {
+			return 0, fmt.Errorf("посторонний маршрут в таблице %d", RelayTable)
+		}
+	}
+	count := 0
+	for _, r := range routes {
+		if r.Family != family {
+			continue
+		}
+		if slices.ContainsFunc(existing, func(got netlink.Route) bool {
+			bits, _ := r.Dst.Mask.Size()
+			return got.LinkIndex == r.LinkIndex && (got.Dst == nil && bits == 0 || got.Dst.String() == r.Dst.String())
+		}) {
+			continue
+		}
+		if err := netlink.RouteAdd(r); err == nil {
+			count++
+		} else if !errors.Is(err, unix.EEXIST) {
+			return count, err
+		}
+	}
+	current, err := netlink.RuleList(family)
+	if err != nil {
+		return count, err
+	}
+	for _, rule := range rules {
+		if rule.Family != family {
+			continue
+		}
+		if slices.ContainsFunc(current, func(got netlink.Rule) bool {
+			return got.Table == rule.Table && got.Priority == rule.Priority && got.Mark == rule.Mark && got.IifName == rule.IifName && got.Protocol == rule.Protocol
+		}) {
+			continue
+		}
+		if err := netlink.RuleAdd(rule); err == nil {
+			count++
+		} else if !errors.Is(err, unix.EEXIST) {
+			return count, err
+		}
+	}
+	return count, nil
 }
 
 // SetRelayLease replaces the guard and SNAT in one nftables transaction. No
